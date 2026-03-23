@@ -1,4 +1,4 @@
-"""Coder — narrates code blocks and optionally writes files."""
+"""Coder — writes code to files with block-by-block narration."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ log = logging.getLogger(__name__)
 
 
 class Coder:
-    """Narrates code block-by-block via VoiceManager.
-    File writing can be handled externally (e.g. via Xcode MCP).
+    """Writes code to the project directory in block units,
+    narrating via VoiceManager between blocks.
 
     Parameters
     ----------
@@ -26,16 +26,12 @@ class Coder:
         self.root = project_root.resolve()
         self.voice = voice
 
-    async def narrate_files(
+    async def write_files(
         self,
         files: dict[str, str],
         narration: list[str],
     ) -> list[str]:
-        """Narrate code files block-by-block.
-
-        Speaks narration interleaved with code blocks but does NOT write files.
-        The caller (Claude Code) is responsible for writing via the appropriate
-        tool (e.g. Xcode MCP).
+        """Write code files in block units, interleaved with narration.
 
         Parameters
         ----------
@@ -47,38 +43,7 @@ class Coder:
 
         Returns
         -------
-        List of file paths narrated.
-        """
-        narration_iter = iter(narration)
-        narrated_files: list[str] = []
-
-        for filepath, code in files.items():
-            if not code:
-                log.warning("No code provided for %s — skipping", filepath)
-                continue
-
-            await self.voice.speak(f"{filepath} を作成します。")
-
-            blocks = _split_code_blocks(code)
-
-            for block in blocks:
-                narration_line = next(narration_iter, None)
-                if narration_line:
-                    await self.voice.speak(narration_line)
-
-            log.info("Narrated %s (%d blocks)", filepath, len(blocks))
-            narrated_files.append(filepath)
-
-        return narrated_files
-
-    async def write_and_narrate_files(
-        self,
-        files: dict[str, str],
-        narration: list[str],
-    ) -> list[str]:
-        """Write code files to disk with interleaved narration.
-
-        Used when no IDE MCP is available. Ducer writes directly to filesystem.
+        List of file paths written.
         """
         narration_iter = iter(narration)
         written_files: list[str] = []
@@ -108,6 +73,13 @@ class Coder:
             written_files.append(filepath)
 
         return written_files
+
+    async def write_skeleton(self, file_path: str, skeleton: str) -> None:
+        """Write a skeleton file for user-owned code."""
+        abs_path = self.root / file_path
+        abs_path.parent.mkdir(parents=True, exist_ok=True)
+        abs_path.write_text(skeleton, encoding="utf-8")
+        log.info("Wrote skeleton %s", file_path)
 
 
 def _split_code_blocks(code: str) -> list[str]:

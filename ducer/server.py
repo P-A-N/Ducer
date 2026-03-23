@@ -70,11 +70,9 @@ handoff はユーザーの創造性が発揮される場所。
 ## F. ツールの使い方
 1. start_session でセッション開始
 2. set_plan で実装順序を設定（コードなし、構成のみ）
-3. write_step でナレーション再生。戻り値の files_to_write を IDE に書き込み、開く:
-   - Xcode MCP が接続されている場合: XcodeWrite で書き込み、ファイルを開く
-   - それ以外: Write ツールで書き込む
-   - ユーザーがナレーションを聞きながらコードが書かれていくのを見られるようにする
-4. execute_handoff でユーザーに渡す。戻り値の files_to_write を同様に書き込み、開く
+3. write_step を呼ぶ前に、対象ファイルを IDE で開く（Xcode MCP 等）
+   - ducer がナレーションしながらファイルに書き込むので、ユーザーはリアルタイムで見られる
+4. execute_handoff でユーザーに渡す。書き込まれたファイルを IDE で開く
 5. check_user_code でユーザーのコードを確認
 6. speak で任意のメッセージを音声再生
 7. revise_plan でプランを変更
@@ -220,9 +218,11 @@ async def write_step(
     files: dict[str, str],
     narration: list[str],
     completion_criteria: str = "",
-    ide_managed: bool = False,
 ) -> dict:
-    """Narrate a step and handle file writing.
+    """Write code for a step with block-by-block narration.
+
+    Ducer writes files to disk AND plays narration interleaved with each block.
+    The caller (Claude Code) should open the files in the IDE beforehand.
 
     Parameters
     ----------
@@ -234,10 +234,6 @@ async def write_step(
         Narration lines. Count should match total blank-line-separated blocks.
     completion_criteria : str
         How to verify this step is done.
-    ide_managed : bool
-        If True, ducer only narrates and returns files_to_write for the caller
-        to write via IDE MCP (e.g. Xcode). If False, ducer writes files to
-        disk directly. Default: False.
     """
     session = _get_session()
 
@@ -251,24 +247,13 @@ async def write_step(
         if step.description:
             await session.voice.speak(step.description)
 
-    if ide_managed:
-        narrated = await session.coder.narrate_files(files, narration)
-    else:
-        narrated = await session.coder.write_and_narrate_files(files, narration)
+    written = await session.coder.write_files(files, narration)
 
     if completion_criteria:
         await session.voice.speak(f"このステップの確認ポイント：{completion_criteria}")
 
     session.mark_step_completed(step_id)
-
-    result: dict = {
-        "status": "completed",
-        "step_id": step_id,
-        "narrated_files": narrated,
-    }
-    if ide_managed:
-        result["files_to_write"] = files
-    return result
+    return {"status": "completed", "step_id": step_id, "files_written": written}
 
 
 @mcp.tool()
@@ -276,9 +261,11 @@ async def execute_handoff(
     step_id: int,
     message: str,
     user_owned: list[dict] | None = None,
-    ide_managed: bool = False,
 ) -> dict:
-    """Hand off to the user: announce and handle skeleton file writing.
+    """Hand off to the user: write skeleton files and announce.
+
+    Ducer writes skeleton files to disk and plays narration.
+    The caller (Claude Code) should open the files in the IDE.
 
     Parameters
     ----------
@@ -288,41 +275,29 @@ async def execute_handoff(
         Message to speak to the user.
     user_owned : list[dict], optional
         List of {file, description, skeleton} dicts.
-    ide_managed : bool
-        If True, returns files_to_write for the caller to write via IDE MCP.
-        If False, writes skeleton files to disk directly. Default: False.
     """
     session = _get_session()
 
     await session.voice.speak(message)
 
-    skeletons: dict[str, str] = {}
+    files_written: list[str] = []
     for uo in user_owned or []:
         skeleton = uo.get("skeleton", "")
         if not skeleton:
             continue
         file_path = uo["file"]
-        skeletons[file_path] = skeleton
+        await session.coder.write_skeleton(file_path, skeleton)
         await session.voice.speak(
-            f"{file_path} にスケルトンコードを配置します。{uo.get('description', '')}"
+            f"{file_path} にスケルトンコードを配置しました。{uo.get('description', '')}"
         )
-
-    if not ide_managed:
-        for file_path, skeleton in skeletons.items():
-            abs_path = session.project_root / file_path
-            abs_path.parent.mkdir(parents=True, exist_ok=True)
-            abs_path.write_text(skeleton, encoding="utf-8")
+        files_written.append(file_path)
 
     await session.voice.speak(
         "準備ができたら、ファイルを編集してください。あなたの実装を待っています。"
     )
 
     session.mark_handoff(step_id)
-
-    result: dict = {"status": "handoff", "step_id": step_id}
-    if ide_managed:
-        result["files_to_write"] = skeletons
-    return result
+    return {"status": "handoff", "step_id": step_id, "files_written": files_written}
 
 
 @mcp.tool()
