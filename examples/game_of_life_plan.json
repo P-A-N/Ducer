@@ -1,0 +1,54 @@
+{
+  "project": "Game of Life",
+  "user_owned": [
+    {
+      "file": "Sources/Logic/GameLogic.swift",
+      "description": "Game of Lifeのアルゴリズム。nextGeneration関数を実装してください",
+      "skeleton": "import Foundation\n\nfunc nextGeneration(grid: [[Bool]]) -> [[Bool]] {\n    // ここを実装してください\n    // 各セルについて、周囲8マスの生きたセルを数え、\n    // ルールに従って次の世代を計算します\n    return grid\n}\n"
+    }
+  ],
+  "steps": [
+    {
+      "id": 1,
+      "title": "1つのCellを画面に表示する",
+      "description": "これがゲームの最小単位です",
+      "rationale": "全体を作る前に、最小単位が動くことを確認します",
+      "owner": "ai",
+      "files": ["Sources/Views/CellView.swift"],
+      "completion_criteria": "CellView.swiftが作成される",
+      "code": {
+        "Sources/Views/CellView.swift": "import SwiftUI\n\nstruct CellView: View {\n    let isAlive: Bool\n\n    var body: some View {\n        Rectangle()\n            .fill(isAlive ? Color.green : Color.gray.opacity(0.3))\n            .frame(width: 20, height: 20)\n            .border(Color.gray, width: 0.5)\n    }\n}\n\n#Preview {\n    HStack {\n        CellView(isAlive: true)\n        CellView(isAlive: false)\n    }\n}\n"
+      },
+      "narration": [
+        "まずSwiftUIをインポートします。これはAppleのUI構築フレームワークです。",
+        "CellViewという構造体を定義します。1つのセル、つまりマス目を表します。isAliveというプロパティで、生きているか死んでいるかを表現します。",
+        "Rectangleで四角形を描き、生きていれば緑、死んでいればグレーにします。frameでサイズを20x20ピクセルに固定します。",
+        "最後にプレビュー用のコードを追加します。これで開発中にセルの見た目をすぐ確認できます。"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Cellが格子状に並ぶ",
+      "description": "ゲームの舞台が完成します",
+      "rationale": "最小単位が動いた今、舞台全体を作ります",
+      "owner": "ai",
+      "files": ["Sources/Views/GridView.swift"],
+      "completion_criteria": "GridView.swiftが作成される",
+      "code": {
+        "Sources/Views/GridView.swift": "import SwiftUI\n\nstruct GridView: View {\n    let grid: [[Bool]]\n\n    var body: some View {\n        VStack(spacing: 0) {\n            ForEach(0..<grid.count, id: \\.self) { row in\n                HStack(spacing: 0) {\n                    ForEach(0..<grid[row].count, id: \\.self) { col in\n                        CellView(isAlive: grid[row][col])\n                    }\n                }\n            }\n        }\n    }\n}\n\n#Preview {\n    let sampleGrid: [[Bool]] = [\n        [false, true, false],\n        [false, false, true],\n        [true, true, true],\n    ]\n    GridView(grid: sampleGrid)\n}\n"
+      },
+      "narration": [
+        "次はGridView、格子全体を表示するビューを作ります。gridは二次元配列で、盤面の状態を保持します。",
+        "VStackとHStackを組み合わせて、行と列を並べます。spacingをゼロにしてセル同士を隙間なく配置します。",
+        "ForEachで行と列をループし、さっき作ったCellViewを並べていきます。",
+        "プレビューではグライダーというパターンを表示します。これはGame of Lifeで有名な移動するパターンです。"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "ユーザー実装を待つ",
+      "owner": "handoff",
+      "message": "ここからはあなたの番です。Game of Lifeのアルゴリズムを実装してください。nextGeneration関数で、各セルの周囲8マスの生きたセルを数え、ルールに従って次の世代を計算します。"
+    }
+  ]
+}
