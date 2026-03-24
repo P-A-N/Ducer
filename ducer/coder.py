@@ -211,6 +211,8 @@ class Coder:
 
             if filepath not in edited_files:
                 edited_files.append(filepath)
+                if not silent:
+                    await self._open_in_ide(abs_path)
 
             if not silent:
                 narration_line = next(narration_iter, None)
