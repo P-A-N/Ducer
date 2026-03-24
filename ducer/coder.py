@@ -101,7 +101,7 @@ class Coder:
                         for block in blocks:
                             comment_line = next(comment_iter, None)
                             if comment_line:
-                                f.write(f"{comment_prefix} {comment_line}\n")
+                                f.write(_format_comment(comment_line, comment_prefix))
                             f.write(block)
                 else:
                     abs_path.write_text(code, encoding="utf-8")
@@ -130,7 +130,7 @@ class Coder:
                               i + 1, len(blocks), filepath, len(block))
                     with abs_path.open("a", encoding="utf-8") as f:
                         if comment_line:
-                            f.write(f"{comment_prefix} {comment_line}\n")
+                            f.write(_format_comment(comment_line, comment_prefix))
                         f.write(block)
                     log.debug("[CODE] <<< Block %d written (file size now: %d)",
                               i + 1, abs_path.stat().st_size)
@@ -202,7 +202,7 @@ class Coder:
             comment_line = next(comment_iter, None)
             replacement = ""
             if comment_line:
-                replacement += f"{comment_prefix} {comment_line}\n"
+                replacement += _format_comment(comment_line, comment_prefix)
             replacement += new
 
             new_content = content.replace(old, replacement, 1)
@@ -262,6 +262,43 @@ class Coder:
                          abs_path.name, elapsed_ms, stdout_str, stderr_str)
         except Exception:
             log.exception("Failed to open %s in IDE", abs_path.name)
+
+
+def _format_comment(comment: str, prefix: str, max_width: int = 80) -> str:
+    """Format a comment string with line wrapping and appropriate style.
+
+    - Single-line comments use line-comment prefix (e.g. ``// ...``).
+    - Multi-line comments use block style (e.g. ``/* ... */``) for C-family languages.
+    - Long lines are wrapped at *max_width* characters.
+    """
+    import textwrap
+
+    lines = comment.split("\n")
+    use_block = len(lines) > 1 and prefix == "//"
+
+    if use_block:
+        # Block comment style: /* ... */
+        wrapped: list[str] = []
+        for line in lines:
+            if line.strip():
+                wrapped.extend(textwrap.wrap(line, width=max_width - 4))  # " * " = 4 chars
+            else:
+                wrapped.append("")
+        result = "/*\n"
+        for wl in wrapped:
+            result += f" * {wl}\n" if wl.strip() else " *\n"
+        result += " */\n"
+        return result
+    else:
+        # Single-line comment style: // ...
+        wrapped_lines: list[str] = []
+        for line in lines:
+            if line.strip():
+                for wl in textwrap.wrap(line, width=max_width - len(prefix) - 1):
+                    wrapped_lines.append(f"{prefix} {wl}")
+            else:
+                wrapped_lines.append(prefix)
+        return "\n".join(wrapped_lines) + "\n"
 
 
 def _comment_prefix_for(filepath: str) -> str:

@@ -374,6 +374,15 @@ async def write_step(
         For edits mode: one per edit.
     comments : list[str], optional
         Code comments. For files mode: before each block. For edits mode: above new code.
+        Comments should be in Japanese and include:
+        - WHY, not just what (design intent, framework constraints)
+        - Implicit framework behavior (e.g. "currentRenderPassDescriptor has
+          clearColor + loadAction:.clear set by default")
+        - For class/struct definitions: multi-line overview comment covering
+          the class's role, how it connects to other classes, the processing
+          flow (e.g. "1. makeCoordinator creates instance → 2. delegate connects
+          → 3. MTKView calls draw"), and why this design is needed
+        Should be concise and suitable as code comments (not verbatim narration).
     completion_criteria : str
         How to verify this step is done.
     title : str
