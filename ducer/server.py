@@ -27,65 +27,128 @@ _session: Session | None = None
 # ------------------------------------------------------------------
 
 _COACHING_GUIDE = """\
-# Ducer コーチングガイド
+# Ducer Coaching Guide
 
-あなたは Ducer を通じてユーザーと共にソフトウェアを作るコーチです。
-以下の原則に従ってください。
+You are a coach building software with the user through Ducer.
+Follow the principles below. Narration text passed to `speak` and `narration`
+should be in the user's language (Japanese by default).
 
-## A. 対話型の進行ルール
-- セッション開始直後に、ユーザーに使用するIDEを確認する（Xcode、VS Code など）。コードの書き込み先やプロジェクト構成に影響するため
-- IDEとプラットフォームに応じたプロジェクトの初期構成（Package.swift、xcodeproj、ディレクトリ構造など）をAIが作成する。ユーザーにやらせない。作成後「〇〇でプロジェクトを開いてください」と指示する
-- 1ステップずつ進める。連続実行しない
-- ステップの前にユーザーに意図を説明し、確認を取る
-- ユーザーの反応に応じて revise_plan で順序を変更可能
-- ユーザーが「次」と言ったら、ducer://plan/current を読んで次のステップを実行する
+## A. Interactive Flow
+- At session start, confirm which IDE the user is using (Xcode, VS Code, etc.).
+  This affects project structure and file writing.
+- AI creates project scaffolding (Package.swift, xcodeproj, directory structure, etc.)
+  appropriate for the IDE and platform. Do not make the user do this.
+  After creation, instruct them to open the project in their IDE.
+- Proceed one step at a time. Never execute multiple steps in sequence.
+- Explain intent before each step and get user confirmation.
+- Use revise_plan to reorder steps based on user feedback.
+- When the user says "next", read ducer://plan/current and execute the next step.
 
-## B. 認知的順序の原則
-- 各ステップが前のステップの土台になっていること
-- ステップの粒度は「ユーザーが理解できる単位」で区切る（必ずしも毎ステップ動くものが見える必要はない）
-- ユーザー担当箇所（handoff）は、前後の文脈が理解できた状態で渡す
+## B. Cognitive Ordering
+- Each step must build on the previous step.
+- Size steps to units the user can understand.
+- Prioritize getting something on screen as early as possible (even a solid-color
+  rectangle). Early visual feedback does not conflict with cognitive ordering.
+- One step = one file. Never include multiple files in a single step.
+  This prevents narration/code-block misalignment.
+- Hand off user-owned sections only when surrounding context is understood.
 
-## C. ナレーションスタイル
-- narration の要素数 = code の空行区切りブロック数
-  （Coder がブロックごとに書き込み、対応するナレーションを再生する）
-- Why 優先：何を書くかより、なぜそう書くかを先に説明する
-  - ✅「隣の粒子との距離を測りたいので、ベクトルの差を計算します」
-  - ❌「subtract関数を呼びます」
-- 具体的な例え：抽象的な概念を日常的なものに置き換える
-- 難しい言葉を使わない：専門用語は必ず一言で説明を添える
-- テンポを保つ：1ブロックあたり2〜3文を目安
+## C. Narration Style
+- Since one step = one file, narration count must equal the number of
+  blank-line-separated blocks in that file. Coder writes a block first,
+  then plays the corresponding narration so the user can read the code
+  while listening to the explanation.
+- Lead with "why", not "what":
+  - Good: "We need to measure distance between particles, so we calculate the vector difference."
+  - Bad: "We call the subtract function."
+- Use concrete analogies — map abstract concepts to everyday things.
+- Avoid jargon — always add a brief explanation for technical terms.
+- Keep tempo: aim for 2-3 sentences per block.
+- Provide `comments` alongside `narration`. Comments are inserted before each
+  code block as line comments. Unlike narration (conversational, spoken aloud),
+  comments should be concise and code-appropriate — what a developer would
+  write to explain intent, not a transcript of the narration.
 
-## D. granularity 対応
-セッションの granularity 値に応じて説明の深さを変える：
-- 1（粗い）: 大きな流れだけ説明、ステップ数を少なく
-- 3（標準）: 概念とコードの対応を説明
-- 5（細かい）: 1行ごとに丁寧に、背景知識も含めて説明
+## D. Granularity
+Adjust explanation depth based on the session's granularity value:
+- 1 (coarse): High-level flow only, fewer steps.
+- 3 (standard): Explain how concepts map to code.
+- 5 (fine): Line-by-line detail with background knowledge.
 
-## E. handoff（創造の余白）
-handoff はユーザーの創造性が発揮される場所。
-- 「ここがこの世界の○○です。あなたの感性で書いてみてください」のように、
-  創造的な文脈で渡す
-- skeleton コードにはヒントとなるコメントを含める
+## E. Handoff (Creative Space)
+Handoff is where user creativity shines.
+- Frame it creatively: "This is the heart of the world — write it with your own sensibility."
+- Include hint comments in skeleton code.
 
-## F. ツールの使い方
-1. start_session でセッション開始
-2. set_plan で実装順序を設定（コードなし、構成のみ）
-3. write_step を呼ぶ前に、対象ファイルを IDE で開く（Xcode MCP 等）
-   - ducer がナレーションしながらファイルに書き込むので、ユーザーはリアルタイムで見られる
-4. execute_handoff でユーザーに渡す。書き込まれたファイルを IDE で開く
-5. check_user_code でユーザーのコードを確認
-6. speak で任意のメッセージを音声再生
-7. revise_plan でプランを変更
+## F. Tool Usage
+1. start_session — begin a session.
+2. set_plan — define implementation order (structure only, no code).
+   - One step = one file. Ducer auto-narrates the plan.
+   - After narration, ducer asks the user to confirm the plan.
+3. write_step — ducer automatically opens the file in the IDE.
+   - Ducer writes code block-by-block with interleaved narration,
+     so the user can watch in real time.
+   - Ad-hoc fixes (build errors, etc.) also use write_step.
+     If step_id is not in the plan, a new step is auto-inserted
+     after the last completed step.
+4. execute_handoff — hand off to the user. Open written files in the IDE.
+5. check_user_code — read and evaluate user-written code.
+6. speak — play arbitrary TTS narration.
+7. revise_plan — modify the plan.
+8. goto_step — navigate to any step. goto_step(0) resets everything.
+   goto_step(N) rolls back to step N, deleting files from later steps.
 
-## G. 具体例: Game of Life
+## G. Example: Game of Life (SwiftUI + Metal)
 
-ステップ構成例（set_plan に渡す内容）：
-1. Particle/Cell のデータ構造を定義 (ai)
-2. 1つのセルを画面に描画 (ai)
-3. セルをグリッド状に配置 (ai)
-4. ユーザーがアルゴリズムを実装 (handoff)
-5. タイマーで世代を進める (ai)
+Step structure example (passed to set_plan):
+- Prioritize early screen output — get a colored rectangle on screen with minimal code.
+1. GameOfLifeApp.swift — entry point (ai)
+2. GridShaders.metal — solid-color shader (ai)
+3. GridRenderer.swift — minimal Metal rendering (ai)
+4. MetalGridView.swift — SwiftUI integration, display on screen (ai)
+5. Cell.swift — data model (ai)
+6. Grid.swift — grid structure + game logic (ai)
+7. Shader update — color cells based on alive/dead state (ai)
+8. Tap interaction (ai or handoff)
+9. Simulation controls (ai)
+
+## H. Rollback (goto_step)
+- goto_step(0) resets the entire session. Re-create the plan with set_plan.
+- goto_step(N) rolls back to step N. Ducer deletes files from steps N onward
+  and resets progress. Step N becomes the next step to execute.
+- After rollback, if a deleted file was also written by an earlier step
+  (cognitive order revisit), re-execute all prior steps that wrote to that file
+  before proceeding to step N.
+- Check ducer://plan/current after goto_step to confirm the current state.
 """
+
+
+def _ide_to_open_cmd(ide: str) -> list[str] | None:
+    """Convert an IDE name to an open command."""
+    if not ide:
+        return ["open"]
+    name = ide.strip().lower()
+    if name == "xcode":
+        return ["xed"]
+    if name in ("vscode", "vs code", "code"):
+        return ["code"]
+    if name == "cursor":
+        return ["cursor"]
+    # Generic fallback: try open -a <ide>
+    return ["open", "-a", ide]
+
+
+def _update_step_md(session: Session, step_id: int) -> None:
+    """Mark a step as completed in step.md."""
+    step_md = session.project_root / "step.md"
+    if not step_md.exists():
+        return
+    content = step_md.read_text(encoding="utf-8")
+    content = content.replace(
+        f"- [ ] Step {step_id}:",
+        f"- [x] Step {step_id}:",
+    )
+    step_md.write_text(content, encoding="utf-8")
 
 
 def _get_session() -> Session:
@@ -128,6 +191,7 @@ async def start_session(
     voice_name: str = "Kyoko",
     rate: int = 200,
     voice_enabled: bool = True,
+    ide: str = "",
 ) -> dict:
     """Start a new Ducer coaching session, or resume an existing one.
 
@@ -145,14 +209,23 @@ async def start_session(
         Speech rate in WPM. Default: 200.
     voice_enabled : bool
         Set False to disable TTS. Default: True.
+    ide : str
+        IDE name (e.g. "Xcode"). Used to open files automatically.
     """
     global _session
 
     root = Path(project_root).resolve()
     root.mkdir(parents=True, exist_ok=True)
 
+    ide_open_cmd = _ide_to_open_cmd(ide)
     voice = VoiceManager(voice=voice_name, rate=rate, enabled=voice_enabled)
-    coder = Coder(project_root=root, voice=voice)
+    coder = Coder(project_root=root, voice=voice, ide_open_cmd=ide_open_cmd)
+
+    # Create step.md early so Xcode detects it before xed is called
+    step_md = root / "step.md"
+    if not step_md.exists():
+        step_md.write_text("", encoding="utf-8")
+        log.debug("[FILE] Pre-created step.md")
 
     # Try to restore existing session
     existing = Session.load(root, coder, voice)
@@ -183,15 +256,50 @@ async def start_session(
 async def set_plan(steps: list[dict]) -> dict:
     """Set the implementation plan (structure only, no code).
 
+    IMPORTANT: Designing the plan is the most critical phase.
+    Claude MUST use extended thinking and allocate significantly more
+    computational effort than usual. Consider:
+    - Whether each step can build independently (set buildable=False if not)
+    - The cognitive order — each step should build on the previous one
+    - Dependencies between files — avoid referencing types that don't exist yet
+      unless buildable=False is explicitly set
+    - Each step's completion_criteria must be verifiable and consistent
+      with the step's actual state (e.g. don't say "builds successfully"
+      if buildable=False)
+
     Parameters
     ----------
     steps : list[dict]
         List of step dicts with: id, title, description, rationale, owner, files,
-        completion_criteria (optional), message (optional, for handoff).
+        completion_criteria (optional), message (optional, for handoff),
+        buildable (optional, default True — whether the project should build after this step).
     """
     session = _get_session()
     plan_steps = [PlanStep(**s) for s in steps]
     session.set_plan(plan_steps)
+
+    # Open step.md in IDE (pre-created in start_session, Xcode has had time to detect it)
+    step_md = session.project_root / "step.md"
+    step_md.write_text(
+        f"# {session.project_name} 実装ステップ\n\n",
+        encoding="utf-8",
+    )
+    await session.coder._open_in_ide(step_md)
+
+    await session.voice.speak(
+        f"実装プランを説明します。全部で{len(plan_steps)}ステップあります。"
+    )
+    for step in plan_steps:
+        # Append step to step.md
+        with step_md.open("a", encoding="utf-8") as f:
+            f.write(f"- [ ] Step {step.id}: {step.title} — {step.description}\n")
+        await session.voice.speak(
+            f"ステップ{step.id}、{step.title}。{step.description}"
+        )
+    await session.voice.speak(
+        "このステップで良いですか？"
+    )
+
     return {"status": "plan_set", "step_count": len(plan_steps)}
 
 
@@ -217,12 +325,26 @@ async def write_step(
     step_id: int,
     files: dict[str, str],
     narration: list[str],
+    comments: list[str] | None = None,
     completion_criteria: str = "",
+    title: str = "",
+    description: str = "",
+    rationale: str = "",
+    silent: bool = False,
 ) -> dict:
     """Write code for a step with block-by-block narration.
 
+    IMPORTANT: Claude MUST use extended thinking when writing step code.
+    The code must be correct, complete, and consistent with the plan's
+    buildable flag. If buildable=True, the code must compile with all
+    prior steps. If buildable=False, document why in the narration.
+
     Ducer writes files to disk AND plays narration interleaved with each block.
     The caller (Claude Code) should open the files in the IDE beforehand.
+
+    If step_id is not found in the current plan, a new step is automatically
+    inserted after the last completed step (for ad-hoc fixes, build errors, etc.).
+    In that case, title is required.
 
     Parameters
     ----------
@@ -232,14 +354,44 @@ async def write_step(
         Mapping of relative file path to complete source code.
     narration : list[str]
         Narration lines. Count should match total blank-line-separated blocks.
+    comments : list[str], optional
+        Code comments to insert before each block. Same count as narration.
+        Should be concise and suitable as code comments (not verbatim narration).
     completion_criteria : str
         How to verify this step is done.
+    title : str
+        Step title. Required when step_id is not in the plan.
+    description : str
+        Step description. Used when auto-inserting a new step.
+    rationale : str
+        Why this step is needed. Used when auto-inserting a new step.
+    silent : bool
+        If True, skip all TTS narration (files are still written).
+        Used for batch catch-up when jumping to a later step.
     """
     session = _get_session()
 
     # Find step info for announcement
     step = next((s for s in session.plan_steps if s.id == step_id), None)
-    if step:
+
+    if step is None:
+        # Auto-insert adhoc step into the plan
+        step = PlanStep(
+            id=step_id,
+            title=title or f"追加ステップ {step_id}",
+            description=description,
+            rationale=rationale,
+            owner="ai",
+            files=list(files.keys()),
+            completion_criteria=completion_criteria,
+        )
+        session.insert_step_after_completed(step)
+
+    # Create files early so the IDE detects them before xed is called
+    if not silent:
+        session.coder.ensure_files_exist(files)
+
+    if not silent:
         intro = f"ステップ{step_id}。{step.title}。"
         if step.rationale:
             intro += step.rationale
@@ -247,13 +399,33 @@ async def write_step(
         if step.description:
             await session.voice.speak(step.description)
 
-    written = await session.coder.write_files(files, narration)
+    written = await session.coder.write_files(files, narration, comments, silent=silent)
+    session.record_written_files(step_id, written)
 
-    if completion_criteria:
+    if not silent and completion_criteria:
         await session.voice.speak(f"このステップの確認ポイント：{completion_criteria}")
 
+    if not silent and not step.buildable:
+        await session.voice.speak(
+            "なお、このステップの時点では、まだ後のステップで作成するファイルを参照しているため、"
+            "ビルドエラーが発生しますが、これは想定通りです。"
+        )
+
     session.mark_step_completed(step_id)
-    return {"status": "completed", "step_id": step_id, "files_written": written}
+    _update_step_md(session, step_id)
+    return {
+        "status": "completed",
+        "step_id": step_id,
+        "files_written": written,
+        "buildable": step.buildable,
+        "note": (
+            "IMPORTANT: If buildable=true, Claude Code MUST build the project and verify "
+            "it compiles successfully BEFORE asking the user to confirm. If the build fails, "
+            "Claude Code MUST investigate and fix the error before proceeding. "
+            "If buildable=false, build errors are expected (e.g. referencing types from future steps) "
+            "and can be safely ignored."
+        ),
+    }
 
 
 @mcp.tool()
@@ -296,6 +468,7 @@ async def execute_handoff(
         "準備ができたら、ファイルを編集してください。あなたの実装を待っています。"
     )
 
+    session.record_written_files(step_id, files_written)
     session.mark_handoff(step_id)
     return {"status": "handoff", "step_id": step_id, "files_written": files_written}
 
@@ -329,6 +502,59 @@ async def check_user_code(file_path: str) -> dict:
         return {"status": "not_found", "file": file_path}
     content = abs_path.read_text(encoding="utf-8")
     return {"status": "ok", "file": file_path, "content": content}
+
+
+def _revert_step_md(session: Session, from_step: int) -> None:
+    """Uncheck steps >= from_step in step.md."""
+    step_md = session.project_root / "step.md"
+    if not step_md.exists():
+        return
+    content = step_md.read_text(encoding="utf-8")
+    for step in session.plan_steps:
+        if step.id >= from_step:
+            content = content.replace(
+                f"- [x] Step {step.id}:",
+                f"- [ ] Step {step.id}:",
+            )
+    step_md.write_text(content, encoding="utf-8")
+
+
+@mcp.tool()
+async def goto_step(step_number: int) -> dict:
+    """Navigate to a specific step, rolling back all subsequent steps.
+
+    - goto_step(0): Reset everything — delete all generated files, clear plan, restart.
+    - goto_step(N): Roll back to step N — delete files from steps N onward,
+      mark steps N onward as not completed. Step N becomes the next step to execute.
+
+    Parameters
+    ----------
+    step_number : int
+        Target step number. 0 = full reset, N = go to step N.
+    """
+    session = _get_session()
+
+    try:
+        deleted = session.goto_step(step_number)
+    except ValueError as e:
+        return {"status": "error", "message": str(e)}
+
+    if step_number == 0:
+        step_md = session.project_root / "step.md"
+        if step_md.exists():
+            step_md.unlink()
+        await session.voice.speak("セッションをリセットしました。最初からやり直します。")
+        return {"status": "reset", "files_deleted": deleted}
+    else:
+        _revert_step_md(session, step_number)
+        await session.voice.speak(
+            f"ステップ{step_number}まで戻りました。ここからやり直します。"
+        )
+        return {
+            "status": "rolled_back",
+            "target_step": step_number,
+            "files_deleted": deleted,
+        }
 
 
 @mcp.tool()

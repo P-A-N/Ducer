@@ -10,9 +10,11 @@ from __future__ import annotations
 import logging
 
 logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    level=logging.DEBUG,
+    format="%(asctime)s.%(msecs)03.0f [%(levelname)s] %(name)s: %(message)s",
     datefmt="%H:%M:%S",
+    filename="/tmp/ducer.log",
+    filemode="a",
 )
 
 

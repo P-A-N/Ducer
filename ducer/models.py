@@ -18,3 +18,4 @@ class PlanStep:
     files: list[str] = field(default_factory=list)
     completion_criteria: str = ""
     message: str = ""
+    buildable: bool = True

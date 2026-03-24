@@ -33,6 +33,7 @@ class Session:
     voice: VoiceManager
     plan_steps: list[PlanStep] = field(default_factory=list)
     completed_steps: list[int] = field(default_factory=list)
+    written_files: dict[int, list[str]] = field(default_factory=dict)
     state: Literal["idle", "active", "handoff", "complete"] = "idle"
 
     # ------------------------------------------------------------------
@@ -42,6 +43,7 @@ class Session:
     def set_plan(self, steps: list[PlanStep]) -> None:
         self.plan_steps = steps
         self.completed_steps = []
+        self.written_files = {}
         self.state = "active"
         self._save()
         log.info("Plan set: %d steps", len(steps))
@@ -52,6 +54,21 @@ class Session:
         self._save()
         log.info("Plan revised from step %d: %d steps total", from_step, len(self.plan_steps))
 
+    def insert_step_after_completed(self, step: PlanStep) -> None:
+        """Insert a step right after the last completed step."""
+        if not self.completed_steps:
+            # Nothing completed yet — insert at the beginning
+            self.plan_steps.insert(0, step)
+        else:
+            last_completed = self.completed_steps[-1]
+            idx = next(
+                (i for i, s in enumerate(self.plan_steps) if s.id == last_completed),
+                len(self.plan_steps) - 1,
+            )
+            self.plan_steps.insert(idx + 1, step)
+        self._save()
+        log.info("Inserted adhoc step '%s' after last completed step", step.title)
+
     def get_next_step(self) -> PlanStep | None:
         for step in self.plan_steps:
             if step.id not in self.completed_steps:
@@ -61,6 +78,63 @@ class Session:
     # ------------------------------------------------------------------
     # Step lifecycle
     # ------------------------------------------------------------------
+
+    def record_written_files(self, step_id: int, files: list[str]) -> None:
+        """Record which files were written during a step."""
+        self.written_files[step_id] = files
+        self._save()
+        log.info("Recorded %d files for step %d", len(files), step_id)
+
+    def goto_step(self, target: int) -> list[str]:
+        """Roll back to a target step, deleting files from later steps.
+
+        Parameters
+        ----------
+        target : int
+            0 = full reset (clear everything).
+            N > 0 = roll back so that step N is the next to execute
+            (steps >= N are undone).
+
+        Returns
+        -------
+        list[str]
+            Relative paths of deleted files.
+        """
+        deleted: list[str] = []
+
+        if target == 0:
+            # Collect all tracked files
+            for files in self.written_files.values():
+                deleted.extend(files)
+            # Fallback: if written_files is empty, infer from plan_steps
+            if not deleted:
+                for step in self.plan_steps:
+                    deleted.extend(step.files)
+            self.completed_steps = []
+            self.written_files = {}
+            self.plan_steps = []
+            self.state = "idle"
+        else:
+            # Validate target exists in plan
+            valid_ids = {s.id for s in self.plan_steps}
+            if target not in valid_ids:
+                raise ValueError(f"Step {target} is not in the plan.")
+            # Collect files from steps >= target
+            step_ids_to_remove = [sid for sid in self.completed_steps if sid >= target]
+            for sid in step_ids_to_remove:
+                deleted.extend(self.written_files.pop(sid, []))
+            self.completed_steps = [sid for sid in self.completed_steps if sid < target]
+            self.state = "active"
+
+        # Delete files from disk
+        for filepath in deleted:
+            abs_path = self.project_root / filepath
+            abs_path.unlink(missing_ok=True)
+            log.info("Deleted %s", abs_path)
+
+        self._save()
+        log.info("goto_step(%d): deleted %d files", target, len(deleted))
+        return deleted
 
     def mark_step_completed(self, step_id: int) -> None:
         if step_id not in self.completed_steps:
@@ -96,6 +170,7 @@ class Session:
             "granularity": self.granularity,
             "plan_steps": [asdict(s) for s in self.plan_steps],
             "completed_steps": self.completed_steps,
+            "written_files": {str(k): v for k, v in self.written_files.items()},
             "state": self.state,
         }
         path.write_text(
@@ -119,6 +194,10 @@ class Session:
         raw = json.loads(path.read_text(encoding="utf-8"))
         plan_steps = [PlanStep(**s) for s in raw.get("plan_steps", [])]
 
+        written_files = {
+            int(k): v for k, v in raw.get("written_files", {}).items()
+        }
+
         session = cls(
             project_root=project_root,
             project_name=raw["project_name"],
@@ -127,6 +206,7 @@ class Session:
             voice=voice,
             plan_steps=plan_steps,
             completed_steps=raw.get("completed_steps", []),
+            written_files=written_files,
             state=raw.get("state", "idle"),
         )
         log.info("Session restored from %s (state=%s)", path, session.state)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
@@ -20,16 +21,43 @@ class Coder:
         Absolute or relative path to the project directory.
     voice:
         ``VoiceManager`` instance for TTS narration.
+    ide_open_cmd:
+        Command prefix to open files in the IDE (e.g. ``["open", "-a", "Xcode"]``).
+        If set, each file is opened before writing begins.
     """
 
-    def __init__(self, project_root: Path, voice: VoiceManager) -> None:
+    def __init__(
+        self,
+        project_root: Path,
+        voice: VoiceManager,
+        ide_open_cmd: list[str] | None = None,
+    ) -> None:
         self.root = project_root.resolve()
         self.voice = voice
+        self.ide_open_cmd = ide_open_cmd
+
+    def ensure_files_exist(self, files: dict[str, str]) -> None:
+        """Create empty files on disk so the IDE can detect them early.
+
+        Called before narration starts, giving the IDE time to recognise
+        newly created files via FSEvents before ``xed`` is invoked.
+        """
+        for filepath in files:
+            abs_path = self.root / filepath
+            abs_path.parent.mkdir(parents=True, exist_ok=True)
+            if not abs_path.exists():
+                abs_path.write_text("", encoding="utf-8")
+                log.debug("[FILE] Pre-created empty: %s", abs_path)
+            else:
+                log.debug("[FILE] Already exists: %s (%d bytes)", abs_path, abs_path.stat().st_size)
 
     async def write_files(
         self,
         files: dict[str, str],
         narration: list[str],
+        comments: list[str] | None = None,
+        *,
+        silent: bool = False,
     ) -> list[str]:
         """Write code files in block units, interleaved with narration.
 
@@ -40,12 +68,20 @@ class Coder:
         narration:
             Narration lines to speak between code blocks.
             Expected: len(narration) == total blank-line-separated blocks.
+        comments:
+            Code comments to insert before each block. Same count as narration.
+            Each comment is written as a language-appropriate line comment
+            (e.g. ``// comment`` for Swift/Metal, ``# comment`` for Python).
+            If None, no comments are inserted.
+        silent:
+            If True, skip TTS narration and IDE open. Files are still written.
 
         Returns
         -------
         List of file paths written.
         """
         narration_iter = iter(narration)
+        comment_iter = iter(comments or [])
         written_files: list[str] = []
 
         for filepath, code in files.items():
@@ -55,21 +91,54 @@ class Coder:
 
             abs_path = self.root / filepath
             abs_path.parent.mkdir(parents=True, exist_ok=True)
+            comment_prefix = _comment_prefix_for(filepath)
 
-            await self.voice.speak(f"{filepath} を作成します。")
+            if silent:
+                # Write the entire file at once with comments
+                if comments:
+                    blocks = _split_code_blocks(code)
+                    with abs_path.open("w", encoding="utf-8") as f:
+                        for block in blocks:
+                            comment_line = next(comment_iter, None)
+                            if comment_line:
+                                f.write(f"{comment_prefix} {comment_line}\n")
+                            f.write(block)
+                else:
+                    abs_path.write_text(code, encoding="utf-8")
+            else:
+                # Clear file content (file already exists via ensure_files_exist)
+                abs_path.write_text("", encoding="utf-8")
 
-            blocks = _split_code_blocks(code)
-            written = ""
+                log.debug("[IDE] >>> xed start: %s", abs_path)
+                await self._open_in_ide(abs_path)
+                log.debug("[IDE] <<< xed done: %s", abs_path.name)
 
-            for block in blocks:
-                narration_line = next(narration_iter, None)
-                if narration_line:
-                    await self.voice.speak(narration_line)
+                log.debug("[NARR] >>> creating %s", filepath)
+                await self.voice.speak(f"{filepath} を作成します。")
+                log.debug("[NARR] <<< creating done")
 
-                written += block
-                abs_path.write_text(written, encoding="utf-8")
+                blocks = _split_code_blocks(code)
+                log.debug("[CODE] Split into %d blocks for %s", len(blocks), filepath)
 
-            log.info("Wrote %s (%d chars)", filepath, len(written))
+                for i, block in enumerate(blocks):
+                    narration_line = next(narration_iter, None)
+                    comment_line = next(comment_iter, None)
+
+                    log.debug("[CODE] >>> Writing block %d/%d to %s (%d chars)",
+                              i + 1, len(blocks), filepath, len(block))
+                    with abs_path.open("a", encoding="utf-8") as f:
+                        if comment_line:
+                            f.write(f"{comment_prefix} {comment_line}\n")
+                        f.write(block)
+                    log.debug("[CODE] <<< Block %d written (file size now: %d)",
+                              i + 1, abs_path.stat().st_size)
+
+                    if narration_line:
+                        log.debug("[NARR] >>> block %d: %s", i + 1, narration_line[:60])
+                        await self.voice.speak(narration_line)
+                        log.debug("[NARR] <<< block %d done", i + 1)
+
+            log.info("Wrote %s (%d chars)", filepath, len(code))
             written_files.append(filepath)
 
         return written_files
@@ -78,27 +147,73 @@ class Coder:
         """Write a skeleton file for user-owned code."""
         abs_path = self.root / file_path
         abs_path.parent.mkdir(parents=True, exist_ok=True)
+        await self._open_in_ide(abs_path)
         abs_path.write_text(skeleton, encoding="utf-8")
         log.info("Wrote skeleton %s", file_path)
+
+    async def _open_in_ide(self, abs_path: Path) -> None:
+        """Open a file in the IDE if ide_open_cmd is configured."""
+        import os
+        import time
+
+        if not self.ide_open_cmd:
+            log.debug("No IDE open command configured — skipping")
+            return
+        log.debug("IDE open: cmd=%s, path=%s, file_exists=%s, PATH=%s",
+                   self.ide_open_cmd, abs_path, abs_path.exists(), os.environ.get("PATH", "N/A"))
+        t0 = time.monotonic()
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *self.ide_open_cmd,
+                str(abs_path),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await proc.communicate()
+            elapsed_ms = (time.monotonic() - t0) * 1000
+            stdout_str = stdout.decode().strip() if stdout else ""
+            stderr_str = stderr.decode().strip() if stderr else ""
+            if proc.returncode != 0:
+                log.error("IDE open failed (rc=%d, %.0fms): %s — stderr=%s, stdout=%s",
+                          proc.returncode, elapsed_ms, abs_path.name, stderr_str, stdout_str)
+            else:
+                log.info("Opened %s in IDE (rc=0, %.0fms, stdout=%r, stderr=%r)",
+                         abs_path.name, elapsed_ms, stdout_str, stderr_str)
+        except Exception:
+            log.exception("Failed to open %s in IDE", abs_path.name)
+
+
+def _comment_prefix_for(filepath: str) -> str:
+    """Return the line-comment prefix for the given file extension."""
+    ext = Path(filepath).suffix.lower()
+    if ext in (".py", ".rb", ".sh", ".yaml", ".yml", ".toml"):
+        return "#"
+    if ext in (".html", ".xml"):
+        return "<!--"
+    # Default: C-style line comment (Swift, Metal, JS, TS, C, C++, Java, Go, etc.)
+    return "//"
 
 
 def _split_code_blocks(code: str) -> list[str]:
     """Split source code into logical blocks separated by blank lines.
 
-    Each block includes the trailing newline(s) so concatenation
-    reproduces the original code.
+    Each block includes its trailing blank line so that
+    ``"".join(blocks) == code`` always holds.
     """
-    lines = code.split("\n")
-    blocks: list[str] = []
-    current: list[str] = []
+    import re
 
-    for line in lines:
-        current.append(line)
-        if line.strip() == "" and current:
-            blocks.append("\n".join(current))
-            current = []
+    # Split on blank lines, keeping the delimiter as part of the preceding block
+    parts = re.split(r"(?<=\n)(\n)", code)
+
+    blocks: list[str] = []
+    current = ""
+    for part in parts:
+        current += part
+        if part == "\n" and current.strip():
+            blocks.append(current)
+            current = ""
 
     if current:
-        blocks.append("\n".join(current))
+        blocks.append(current)
 
     return blocks
