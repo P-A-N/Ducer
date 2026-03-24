@@ -106,16 +106,18 @@ class Coder:
                 else:
                     abs_path.write_text(code, encoding="utf-8")
             else:
-                # Clear file content (file already exists via ensure_files_exist)
-                abs_path.write_text("", encoding="utf-8")
+                # ナレーションを先に再生し、その間にXcodeがファイルを認識する猶予を作る
+                log.debug("[NARR] >>> creating %s", filepath)
+                await self.voice.speak(f"{filepath} を作成します。")
+                log.debug("[NARR] <<< creating done")
 
+                # ナレーション後にIDEで開く（ensure_files_existからの十分なラグあり）
                 log.debug("[IDE] >>> xed start: %s", abs_path)
                 await self._open_in_ide(abs_path)
                 log.debug("[IDE] <<< xed done: %s", abs_path.name)
 
-                log.debug("[NARR] >>> creating %s", filepath)
-                await self.voice.speak(f"{filepath} を作成します。")
-                log.debug("[NARR] <<< creating done")
+                # ファイル内容をクリアしてブロック書き込みに備える
+                abs_path.write_text("", encoding="utf-8")
 
                 blocks = _split_code_blocks(code)
                 log.debug("[CODE] Split into %d blocks for %s", len(blocks), filepath)
@@ -138,10 +140,89 @@ class Coder:
                         await self.voice.speak(narration_line)
                         log.debug("[NARR] <<< block %d done", i + 1)
 
+                # ブロック数よりナレーションが多い場合、残りを再生する
+                for extra_narration in narration_iter:
+                    if extra_narration:
+                        log.debug("[NARR] >>> extra: %s", extra_narration[:60])
+                        await self.voice.speak(extra_narration)
+                        log.debug("[NARR] <<< extra done")
+
             log.info("Wrote %s (%d chars)", filepath, len(code))
             written_files.append(filepath)
 
         return written_files
+
+    async def edit_files(
+        self,
+        edits: list[dict],
+        narration: list[str],
+        comments: list[str] | None = None,
+        *,
+        silent: bool = False,
+    ) -> list[str]:
+        """Apply edits to existing files with narration.
+
+        Parameters
+        ----------
+        edits:
+            List of dicts with: file, old, new.
+            Each edit replaces ``old`` with ``new`` in the given file.
+        narration:
+            Narration lines to speak. One per edit.
+        comments:
+            Code comments to insert above the new code. One per edit.
+        silent:
+            If True, skip TTS narration and IDE open.
+
+        Returns
+        -------
+        List of file paths edited.
+        """
+        narration_iter = iter(narration)
+        comment_iter = iter(comments or [])
+        edited_files: list[str] = []
+
+        for i, edit in enumerate(edits):
+            filepath = edit["file"]
+            old = edit["old"]
+            new = edit["new"]
+            abs_path = self.root / filepath
+            comment_prefix = _comment_prefix_for(filepath)
+
+            if not abs_path.exists():
+                log.error("[EDIT] File not found: %s", abs_path)
+                continue
+
+            content = abs_path.read_text(encoding="utf-8")
+            if old not in content:
+                log.error("[EDIT] old string not found in %s", filepath)
+                continue
+
+            # Build replacement with optional comment
+            comment_line = next(comment_iter, None)
+            replacement = ""
+            if comment_line:
+                replacement += f"{comment_prefix} {comment_line}\n"
+            replacement += new
+
+            new_content = content.replace(old, replacement, 1)
+            abs_path.write_text(new_content, encoding="utf-8")
+            log.debug("[EDIT] Applied edit %d/%d to %s", i + 1, len(edits), filepath)
+
+            if filepath not in edited_files:
+                edited_files.append(filepath)
+
+            if not silent:
+                narration_line = next(narration_iter, None)
+                if narration_line:
+                    log.debug("[NARR] >>> edit %d: %s", i + 1, narration_line[:60])
+                    await self.voice.speak(narration_line)
+                    log.debug("[NARR] <<< edit %d done", i + 1)
+
+        for filepath in edited_files:
+            log.info("Edited %s", filepath)
+
+        return edited_files
 
     async def write_skeleton(self, file_path: str, skeleton: str) -> None:
         """Write a skeleton file for user-owned code."""

@@ -278,17 +278,19 @@ async def set_plan(steps: list[dict]) -> dict:
     plan_steps = [PlanStep(**s) for s in steps]
     session.set_plan(plan_steps)
 
-    # Open step.md in IDE (pre-created in start_session, Xcode has had time to detect it)
+    # step.mdにヘッダーを書き込み、ナレーション後にIDEで開く
     step_md = session.project_root / "step.md"
     step_md.write_text(
         f"# {session.project_name} 実装ステップ\n\n",
         encoding="utf-8",
     )
-    await session.coder._open_in_ide(step_md)
 
     await session.voice.speak(
         f"実装プランを説明します。全部で{len(plan_steps)}ステップあります。"
     )
+
+    # ナレーション後にIDEで開く（ナレーション中にXcodeがファイルを認識する猶予）
+    await session.coder._open_in_ide(step_md)
     for step in plan_steps:
         # Append step to step.md
         with step_md.open("a", encoding="utf-8") as f:
@@ -323,8 +325,9 @@ async def revise_plan(from_step: int, steps: list[dict]) -> dict:
 @mcp.tool()
 async def write_step(
     step_id: int,
-    files: dict[str, str],
-    narration: list[str],
+    files: dict[str, str] | None = None,
+    edits: list[dict] | None = None,
+    narration: list[str] | None = None,
     comments: list[str] | None = None,
     completion_criteria: str = "",
     title: str = "",
@@ -339,6 +342,13 @@ async def write_step(
     buildable flag. If buildable=True, the code must compile with all
     prior steps. If buildable=False, document why in the narration.
 
+    Supports two modes:
+    - **files mode** (new files): Pass ``files`` dict with complete source code.
+    - **edits mode** (update existing files): Pass ``edits`` list with
+      targeted replacements. Each edit is {file, old, new} where ``old``
+      is the exact string to find and ``new`` is the replacement.
+      Use edits mode for update steps so the user can see what changed.
+
     Ducer writes files to disk AND plays narration interleaved with each block.
     The caller (Claude Code) should open the files in the IDE beforehand.
 
@@ -350,13 +360,20 @@ async def write_step(
     ----------
     step_id : int
         Step number to execute.
-    files : dict[str, str]
-        Mapping of relative file path to complete source code.
+    files : dict[str, str], optional
+        Mapping of relative file path to complete source code (for new files).
+    edits : list[dict], optional
+        List of {file, old, new} dicts for targeted edits (for updating files).
+        One narration line per edit.
     narration : list[str]
-        Narration lines. Count should match total blank-line-separated blocks.
+        Narration lines. For files mode: count should match blank-line-separated
+        blocks in the source code. Blocks are split at blank lines (lines
+        containing only whitespace). Count carefully: each group of consecutive
+        non-empty lines is one block. Extra narrations beyond the block count
+        will be played after the last block is written.
+        For edits mode: one per edit.
     comments : list[str], optional
-        Code comments to insert before each block. Same count as narration.
-        Should be concise and suitable as code comments (not verbatim narration).
+        Code comments. For files mode: before each block. For edits mode: above new code.
     completion_criteria : str
         How to verify this step is done.
     title : str
@@ -366,30 +383,30 @@ async def write_step(
     rationale : str
         Why this step is needed. Used when auto-inserting a new step.
     silent : bool
-        If True, skip all TTS narration (files are still written).
+        If True, skip all TTS narration (files are still written/edited).
         Used for batch catch-up when jumping to a later step.
     """
     session = _get_session()
+    narration = narration or []
 
     # Find step info for announcement
     step = next((s for s in session.plan_steps if s.id == step_id), None)
 
     if step is None:
         # Auto-insert adhoc step into the plan
+        step_files = list((files or {}).keys())
+        if edits:
+            step_files = list({e["file"] for e in edits})
         step = PlanStep(
             id=step_id,
             title=title or f"追加ステップ {step_id}",
             description=description,
             rationale=rationale,
             owner="ai",
-            files=list(files.keys()),
+            files=step_files,
             completion_criteria=completion_criteria,
         )
         session.insert_step_after_completed(step)
-
-    # Create files early so the IDE detects them before xed is called
-    if not silent:
-        session.coder.ensure_files_exist(files)
 
     if not silent:
         intro = f"ステップ{step_id}。{step.title}。"
@@ -399,8 +416,20 @@ async def write_step(
         if step.description:
             await session.voice.speak(step.description)
 
-    written = await session.coder.write_files(files, narration, comments, silent=silent)
-    session.record_written_files(step_id, written)
+    if edits:
+        # Edits mode: apply targeted replacements to existing files
+        if not silent:
+            edited_file = edits[0]["file"] if edits else ""
+            await session.voice.speak(f"{edited_file} を更新します。")
+        result_files = await session.coder.edit_files(edits, narration, comments, silent=silent)
+    else:
+        # Files mode: write complete new files
+        files = files or {}
+        if not silent:
+            session.coder.ensure_files_exist(files)
+        result_files = await session.coder.write_files(files, narration, comments, silent=silent)
+
+    session.record_written_files(step_id, result_files)
 
     if not silent and completion_criteria:
         await session.voice.speak(f"このステップの確認ポイント：{completion_criteria}")
@@ -416,7 +445,7 @@ async def write_step(
     return {
         "status": "completed",
         "step_id": step_id,
-        "files_written": written,
+        "files_written": result_files,
         "buildable": step.buildable,
         "note": (
             "IMPORTANT: If buildable=true, Claude Code MUST build the project and verify "
