@@ -1,7 +1,7 @@
 ---
 name: step
 description: ducerのステップを操作する。引数なしで次のステップを実行、数字を指定でそのステップに移動（ロールバック含む）。
-allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_session, mcp__ducer__set_plan, mcp__ducer__write_step, mcp__ducer__goto_step, mcp__ducer__speak, mcp__ducer__get_session_status, mcp__ducer__revise_plan, mcp__ducer__execute_handoff, mcp__ducer__check_user_code, mcp__xcode__xcode
+allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_session, mcp__ducer__set_plan, mcp__ducer__write_step, mcp__ducer__goto_step, mcp__ducer__speak, mcp__ducer__get_session_status, mcp__ducer__revise_plan, mcp__ducer__execute_handoff, mcp__ducer__check_user_code, mcp__ducer__load_project, mcp__ducer__get_step_content, mcp__xcode__xcode
 ---
 
 # step: ducerステップ操作
@@ -49,6 +49,24 @@ allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_ses
 2. **実行確認依頼**: ビルド成功後、ユーザーに「シミュレータで実行して、実行時エラーがないか確認してください」と伝える
    - コンパイルは通るが実行時にクラッシュするバグ（配列範囲外アクセス等）を検出するため
 3. **ユーザーの確認を待つ**: 実行確認の結果を受けてから次のステップに進む
+
+## Spec連携（specがロードされている場合）
+
+`get_session_status` の結果に `has_spec: true` がある場合、以下のフローに従う:
+
+### gotchasの確認
+1. `next_step_gotchas` に含まれるgotchasを**全て確認**してからコードを書く
+2. gotchasの `prevention` に記述された回避策を必ずコードに反映する
+3. gotchasはグローバル（プロジェクト全体）とステップ固有の2種類がマージされている
+
+### コード取得と実行
+1. `next_step_has_code` が `true` の場合:
+   - `get_step_content(step_id)` でspecからcode/narration/commentsを取得する
+   - 取得した内容をそのまま `write_step` に渡す（自分で生成しない）
+   - mode が `"edit"` の場合は `edits` パラメータを使う
+2. `next_step_has_code` が `false` または `has_spec` がない場合:
+   - 通常通りコードを生成するが、gotchasがあれば考慮する
+   - description, rationale, completion_criteria を参考にコードを設計する
 
 ## 重要な注意事項
 

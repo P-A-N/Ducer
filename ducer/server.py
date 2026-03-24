@@ -601,3 +601,149 @@ async def get_session_status() -> dict:
     if _session is None:
         return {"status": "no_session"}
     return _session.to_plan_dict()
+
+
+@mcp.tool()
+async def load_project(
+    spec_path: str,
+    project_root: str,
+) -> dict:
+    """Load a project spec JSON file and set up a complete session.
+
+    This reads a spec file containing project definition, session config,
+    scaffolding, plan steps, code, narration, and gotchas. It sets up
+    the session, creates scaffolding, and sets the plan — all in one call.
+
+    Parameters
+    ----------
+    spec_path : str
+        Path to the spec JSON file.
+    project_root : str
+        Path to the project directory where code will be written.
+    """
+    global _session
+
+    from .spec_loader import (
+        load_spec,
+        extract_plan_steps,
+        get_scaffolding,
+        get_session_config,
+    )
+
+    # 1. Load and validate spec
+    spec = load_spec(spec_path)
+    project = spec["project"]
+    config = get_session_config(spec)
+
+    # 2. Set up session (similar to start_session)
+    root = Path(project_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+
+    ide_open_cmd = _ide_to_open_cmd(config["ide"])
+    voice = VoiceManager(
+        voice=config["voice_name"],
+        rate=config["rate"],
+        enabled=config["voice_enabled"],
+    )
+    coder = Coder(project_root=root, voice=voice, ide_open_cmd=ide_open_cmd)
+
+    # Create step.md early
+    step_md = root / "step.md"
+    if not step_md.exists():
+        step_md.write_text("", encoding="utf-8")
+
+    # Check for existing session
+    existing = Session.load(root, coder, voice)
+    if existing is not None and existing.spec_path == str(Path(spec_path).resolve()):
+        _session = existing
+        await voice.speak(
+            f"Ducerセッションを再開します。プロジェクト「{existing.project_name}」。"
+        )
+        return {"status": "resumed", **existing.to_plan_dict()}
+
+    _session = Session(
+        project_root=root,
+        project_name=project["name"],
+        granularity=config["granularity"],
+        coder=coder,
+        voice=voice,
+        spec=spec,
+        spec_path=str(Path(spec_path).resolve()),
+    )
+
+    # 3. Create scaffolding
+    scaffolding = get_scaffolding(spec)
+    if scaffolding:
+        for dirname in scaffolding.get("directories", []):
+            (root / dirname).mkdir(parents=True, exist_ok=True)
+            log.info("Created directory: %s", dirname)
+        for filepath, content in scaffolding.get("files", {}).items():
+            fpath = root / filepath
+            fpath.parent.mkdir(parents=True, exist_ok=True)
+            fpath.write_text(content, encoding="utf-8")
+            log.info("Created scaffolding file: %s", filepath)
+        instructions = scaffolding.get("instructions")
+        if instructions:
+            await voice.speak(instructions)
+
+    # 4. Set plan
+    plan_steps = extract_plan_steps(spec)
+    _session.set_plan(plan_steps)
+
+    # Write step.md header and narrate steps
+    step_md.write_text(
+        f"# {project['name']} 実装ステップ\n\n",
+        encoding="utf-8",
+    )
+
+    await voice.speak(
+        f"プロジェクト「{project['name']}」のスペックを読み込みました。"
+        f"全部で{len(plan_steps)}ステップあります。"
+    )
+
+    await coder._open_in_ide(step_md)
+    for step in plan_steps:
+        with step_md.open("a", encoding="utf-8") as f:
+            f.write(f"- [ ] Step {step.id}: {step.title} — {step.description}\n")
+        await voice.speak(
+            f"ステップ{step.id}、{step.title}。{step.description}"
+        )
+
+    await voice.speak("このステップで良いですか？")
+
+    log.info(
+        "Spec loaded: project=%s, steps=%d, spec=%s",
+        project["name"], len(plan_steps), spec_path,
+    )
+    return {
+        "status": "spec_loaded",
+        "project_name": project["name"],
+        "step_count": len(plan_steps),
+        "has_gotchas": len(spec.get("gotchas", [])) > 0,
+    }
+
+
+@mcp.tool()
+async def get_step_content(step_id: int) -> dict:
+    """Get spec content (code/narration/gotchas) for a specific step.
+
+    Use this when the session has a loaded spec and you need to retrieve
+    pre-defined code or narration for a step before calling write_step.
+
+    Parameters
+    ----------
+    step_id : int
+        The step ID to get content for.
+    """
+    session = _get_session()
+    content = session.get_step_content(step_id)
+    if content is None:
+        return {"status": "no_content", "step_id": step_id}
+
+    # Also include global gotchas
+    if session.spec:
+        from .spec_loader import get_global_gotchas
+        global_gotchas = get_global_gotchas(session.spec)
+        content["global_gotchas"] = global_gotchas
+
+    return {"status": "ok", "step_id": step_id, **content}

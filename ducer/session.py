@@ -35,6 +35,8 @@ class Session:
     completed_steps: list[int] = field(default_factory=list)
     written_files: dict[int, list[str]] = field(default_factory=dict)
     state: Literal["idle", "active", "handoff", "complete"] = "idle"
+    spec: dict | None = None
+    spec_path: str | None = None
 
     # ------------------------------------------------------------------
     # Plan management
@@ -74,6 +76,29 @@ class Session:
             if step.id not in self.completed_steps:
                 return step
         return None
+
+    def get_step_content(self, step_id: int) -> dict | None:
+        """Get spec content (code/narration/gotchas) for a step.
+
+        Returns None if no spec is loaded or step is not found.
+        """
+        if self.spec is None:
+            return None
+        from .spec_loader import get_step_content
+        return get_step_content(self.spec, step_id)
+
+    def get_next_step_gotchas(self) -> list[dict]:
+        """Get combined gotchas (global + step-level) for the next step."""
+        if self.spec is None:
+            return []
+        from .spec_loader import get_global_gotchas, get_step_content
+        gotchas = list(get_global_gotchas(self.spec))
+        next_step = self.get_next_step()
+        if next_step:
+            content = get_step_content(self.spec, next_step.id)
+            if content and content.get("gotchas"):
+                gotchas.extend(content["gotchas"])
+        return gotchas
 
     # ------------------------------------------------------------------
     # Step lifecycle
@@ -172,6 +197,7 @@ class Session:
             "completed_steps": self.completed_steps,
             "written_files": {str(k): v for k, v in self.written_files.items()},
             "state": self.state,
+            "spec_path": self.spec_path,
         }
         path.write_text(
             json.dumps(data, ensure_ascii=False, indent=2) + "\n",
@@ -198,6 +224,17 @@ class Session:
             int(k): v for k, v in raw.get("written_files", {}).items()
         }
 
+        # Restore spec from spec_path if available
+        spec_path = raw.get("spec_path")
+        spec = None
+        if spec_path:
+            try:
+                from .spec_loader import load_spec
+                spec = load_spec(spec_path)
+                log.info("Spec restored from %s", spec_path)
+            except Exception as e:
+                log.warning("Failed to restore spec from %s: %s", spec_path, e)
+
         session = cls(
             project_root=project_root,
             project_name=raw["project_name"],
@@ -208,6 +245,8 @@ class Session:
             completed_steps=raw.get("completed_steps", []),
             written_files=written_files,
             state=raw.get("state", "idle"),
+            spec=spec,
+            spec_path=spec_path,
         )
         log.info("Session restored from %s (state=%s)", path, session.state)
         return session
@@ -219,7 +258,7 @@ class Session:
     def to_plan_dict(self) -> dict:
         """Return plan + progress for the ``ducer://plan/current`` resource."""
         next_step = self.get_next_step()
-        return {
+        result = {
             "project_name": self.project_name,
             "granularity": self.granularity,
             "state": self.state,
@@ -227,3 +266,13 @@ class Session:
             "next_step": asdict(next_step) if next_step else None,
             "all_steps": [asdict(s) for s in self.plan_steps],
         }
+        # Include spec-related info if a spec is loaded
+        if self.spec is not None:
+            result["has_spec"] = True
+            result["next_step_gotchas"] = self.get_next_step_gotchas()
+            if next_step:
+                content = self.get_step_content(next_step.id)
+                result["next_step_has_code"] = (
+                    content is not None and content.get("code") is not None
+                )
+        return result
