@@ -981,7 +981,7 @@ async def get_step_content(step_id: int) -> dict:
 
 
 @mcp.tool()
-async def replay_step(step_id: int) -> dict:
+async def replay_step(step_id: int, silent: bool = False) -> dict:
     """Replay a cached step without consuming Claude tokens.
 
     Checks the SQLite cache for previously executed write_step parameters
@@ -992,6 +992,9 @@ async def replay_step(step_id: int) -> dict:
     ----------
     step_id : int
         The step ID to replay from cache.
+    silent : bool
+        If True, skip all TTS narration (files are still written).
+        Used for batch catch-up when jumping to a later step.
     """
     session = _get_session()
 
@@ -1015,30 +1018,32 @@ async def replay_step(step_id: int) -> dict:
     if step is None:
         return {"status": "error", "reason": f"Step {step_id} not in plan"}
 
-    # Announce step
-    step_md = session.project_root / "step.md"
-    if step_md.exists():
-        lines = step_md.read_text(encoding="utf-8").splitlines()
-        for i, line in enumerate(lines, 1):
-            if f"] {step_id}." in line:
-                await session.coder._open_in_ide(step_md, line=i)
-                break
-    intro = f"ステップ{step_id}。{step.title}。"
-    if step.rationale:
-        intro += step.rationale
-    await session.voice.speak(intro)
-    if step.description:
-        await session.voice.speak(step.description)
+    if not silent:
+        # Announce step
+        step_md = session.project_root / "ducer_step.md"
+        if step_md.exists():
+            lines = step_md.read_text(encoding="utf-8").splitlines()
+            for i, line in enumerate(lines, 1):
+                if f"] {step_id}." in line:
+                    await session.coder._open_in_ide(step_md, line=i)
+                    break
+        intro = f"ステップ{step_id}。{step.title}。"
+        if step.rationale:
+            intro += step.rationale
+        await session.voice.speak(intro)
+        if step.description:
+            await session.voice.speak(step.description)
 
     # Execute cached blocks
     if mode == "edit":
-        if blocks:
+        if not silent and blocks:
             edited_file = blocks[0]["file"]
             await session.voice.speak(f"{edited_file} を更新します。")
-        result_files = await session.coder.edit_blocks(blocks)
+        result_files = await session.coder.edit_blocks(blocks, silent=silent)
     else:
-        session.coder.ensure_files_exist(blocks)
-        result_files = await session.coder.write_blocks(blocks)
+        if not silent:
+            session.coder.ensure_files_exist(blocks)
+        result_files = await session.coder.write_blocks(blocks, silent=silent)
 
     session.record_written_files(step_id, result_files)
     session.mark_step_completed(step_id)
