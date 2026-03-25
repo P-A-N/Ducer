@@ -1,18 +1,18 @@
 ---
-name: step
+name: ducer-step
 description: ducerのステップを操作する。引数なしで次のステップを実行、数字を指定でそのステップに移動（ロールバック含む）。
 allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_session, mcp__ducer__set_plan, mcp__ducer__write_step, mcp__ducer__goto_step, mcp__ducer__speak, mcp__ducer__get_session_status, mcp__ducer__revise_plan, mcp__ducer__execute_handoff, mcp__ducer__check_user_code, mcp__ducer__load_project, mcp__ducer__get_step_content, mcp__xcode__xcode
 ---
 
-# step: ducerステップ操作
+# ducer-step: ducerステップ操作
 
 このスキルはducerのステップを操作します。
 
 ## 使い方
 
-- `/step` — 次の未完了ステップを実行
-- `/step N` — ステップNに移動（N以降をロールバックして再実行）
-- `/step 0` — セッション全体をリセット（全ファイル削除、プランクリア）
+- `/ducer-step` — 次の未完了ステップを実行
+- `/ducer-step N` — ステップNに移動（N以降をロールバックして再実行）
+- `/ducer-step 0` — セッション全体をリセット（全ファイル削除、プランクリア）
 
 ## 手順
 

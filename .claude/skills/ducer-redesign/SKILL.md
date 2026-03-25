@@ -7,7 +7,7 @@ allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_ses
 # ducer-redesign: プランの強制再設計
 
 `.ducer`ファイルがロードされているプロジェクトでも、プランをゼロから再設計する。
-通常の `/step 0` は `.ducer`ファイルがあればそこからプランを自動復元するが、
+通常の `/ducer-step 0` は `.ducer`ファイルがあればそこからプランを自動復元するが、
 このスキルはそれを上書きして新しいプランを設計する。
 
 ## 使い方
