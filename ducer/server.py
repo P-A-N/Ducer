@@ -564,6 +564,14 @@ async def write_step(
         session.insert_step_after_completed(step)
 
     if not silent:
+        # step.mdを開いて該当ステップ行にカーソルを合わせる
+        step_md = session.project_root / "step.md"
+        if step_md.exists():
+            lines = step_md.read_text(encoding="utf-8").splitlines()
+            for i, line in enumerate(lines, 1):
+                if f"Step {step_id}:" in line:
+                    await session.coder._open_in_ide(step_md, line=i)
+                    break
         intro = f"ステップ{step_id}。{step.title}。"
         if step.rationale:
             intro += step.rationale
