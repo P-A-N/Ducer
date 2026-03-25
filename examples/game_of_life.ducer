@@ -36,6 +36,25 @@ gotchas:
       sizeofではなくstrideを使うことでパディングを含む正確なサイズが得られる。
     scope: Metal shader + Swift struct 全般
 
+  - problem: グリッドセルが正方形にならない
+    cause: >
+      画面のアスペクト比が1:1でないため、gridSizeをそのままUV座標に掛けると
+      セルが縦長または横長になる。
+    prevention: >
+      頂点シェーダーでviewportSizeからアスペクト比を計算し、
+      短辺に合わせてgridScaleを補正する。aspect > 1ならgridScale.x *= aspect。
+    scope: グリッド描画シェーダー全般
+
+  - problem: グリッド線の太さが不均一（濃い線と薄い線が混在）
+    cause: >
+      UV空間でlineWidthを比率指定すると、セルサイズがピクセル境界に揃わず
+      サブピクセルレンダリングで一部の線が薄く見える。
+    prevention: >
+      フラグメントシェーダーでin.position.xy（ピクセル座標）を使って直接計算する。
+      セルサイズをround()で整数ピクセルにスナップし、fmod+minで最寄りグリッド線への
+      距離を求める。lineWidthはピクセル単位で指定する（例: 1.0）。
+    scope: グリッド描画フラグメントシェーダー
+
   - problem: MTKViewDelegateのメソッド名は drawableSizeWillChange であり drawableSizeDidChange ではない
     cause: >
       Appleの命名規則ではリサイズ前にdelegateが呼ばれるため Will が正しい。
