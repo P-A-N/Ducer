@@ -41,7 +41,8 @@ should be in the user's language (Japanese by default).
   appropriate for the IDE and platform. Do not make the user do this.
   After creation, instruct them to open the project in their IDE.
 - Proceed one step at a time. Never execute multiple steps in sequence.
-- Explain intent before each step and get user confirmation.
+- When the user invokes /step, that IS their confirmation. Do not ask
+  "shall I write the code?" or "shall I proceed?" — just execute the step.
 - Use revise_plan to reorder steps based on user feedback.
 - When the user says "next", read ducer://plan/current and execute the next step.
 
@@ -133,6 +134,14 @@ def _generate_xcode_project(base_dir: Path, proj_name: str, project: dict) -> No
     """Generate an Xcode project using xcodegen.
 
     Creates project.yml, runs xcodegen, then removes project.yml.
+
+    Gotchas:
+    - GENERATE_INFOPLIST_FILE: YES が必要。ないとCode Sign失敗。
+    - INFOPLIST_KEY_UILaunchScreen_Generation: YES が必要。
+      ないとiOSがアプリを旧画面サイズと判断し、上下に黒帯（レターボックス）が出る。
+    - projectFormat: xcode16_0 + defaultSourceDirectoryType: syncedFolder で
+      ファイルシステム同期グループを使う。これがないと後から追加したファイルが
+      Xcodeナビゲーターに表示されない。
     """
     proj_dir = base_dir / proj_name
     source_dir = proj_dir / proj_name
@@ -161,7 +170,8 @@ def _generate_xcode_project(base_dir: Path, proj_name: str, project: dict) -> No
         f"      - {proj_name}\n"
         f"    settings:\n"
         f"      PRODUCT_BUNDLE_IDENTIFIER: com.example.{proj_name}\n"
-        f"      GENERATE_INFOPLIST_FILE: YES\n",
+        f"      GENERATE_INFOPLIST_FILE: YES\n"
+        f"      INFOPLIST_KEY_UILaunchScreen_Generation: YES\n",
         encoding="utf-8",
     )
 
@@ -668,6 +678,7 @@ async def get_session_status() -> dict:
 async def load_project(
     spec_path: str,
     project_root: str = "",
+    silent: bool = False,
 ) -> dict:
     """Load a project spec JSON file and set up a complete session.
 
@@ -758,22 +769,27 @@ async def load_project(
                 f"# {existing.project_name} 実装ステップ\n\n",
                 encoding="utf-8",
             )
-            await voice.speak(
-                f"セッションをリセットしました。プロジェクト「{existing.project_name}」を最初から始めます。"
-                f"全部で{len(plan_steps)}ステップあります。"
-            )
-            await coder._open_in_ide(step_md)
+            if not silent:
+                await voice.speak(
+                    f"セッションをリセットしました。プロジェクト「{existing.project_name}」を最初から始めます。"
+                    f"全部で{len(plan_steps)}ステップあります。"
+                )
+            if not silent:
+                await coder._open_in_ide(step_md)
             for step in plan_steps:
                 with step_md.open("a", encoding="utf-8") as f:
                     f.write(f"- [ ] Step {step.id}: {step.title} — {step.description}\n")
-                await voice.speak(
-                    f"ステップ{step.id}、{step.title}。{step.description}"
-                )
-            await voice.speak("このステップで良いですか？")
+                if not silent:
+                    await voice.speak(
+                        f"ステップ{step.id}、{step.title}。{step.description}"
+                    )
+            if not silent:
+                await voice.speak("このステップで良いですか？")
         else:
-            await voice.speak(
-                f"Ducerセッションを再開します。プロジェクト「{existing.project_name}」。"
-            )
+            if not silent:
+                await voice.speak(
+                    f"Ducerセッションを再開します。プロジェクト「{existing.project_name}」。"
+                )
         return {"status": "resumed", **existing.to_plan_dict()}
 
     _session = Session(
@@ -803,7 +819,7 @@ async def load_project(
                 fpath.unlink()
                 log.info("Cleaned up file: %s", filepath)
         instructions = scaffolding.get("instructions")
-        if instructions:
+        if instructions and not silent:
             await voice.speak(instructions)
 
     # 4. Set plan
@@ -816,20 +832,24 @@ async def load_project(
         encoding="utf-8",
     )
 
-    await voice.speak(
-        f"プロジェクト「{project['name']}」のスペックを読み込みました。"
-        f"全部で{len(plan_steps)}ステップあります。"
-    )
+    if not silent:
+        await voice.speak(
+            f"プロジェクト「{project['name']}」のスペックを読み込みました。"
+            f"全部で{len(plan_steps)}ステップあります。"
+        )
 
-    await coder._open_in_ide(step_md)
+    if not silent:
+        await coder._open_in_ide(step_md)
     for step in plan_steps:
         with step_md.open("a", encoding="utf-8") as f:
             f.write(f"- [ ] Step {step.id}: {step.title} — {step.description}\n")
-        await voice.speak(
-            f"ステップ{step.id}、{step.title}。{step.description}"
-        )
+        if not silent:
+            await voice.speak(
+                f"ステップ{step.id}、{step.title}。{step.description}"
+            )
 
-    await voice.speak("このステップで良いですか？")
+    if not silent:
+        await voice.speak("このステップで良いですか？")
 
     log.info(
         "Spec loaded: project=%s, steps=%d, spec=%s",
