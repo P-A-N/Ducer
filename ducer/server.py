@@ -782,9 +782,11 @@ async def load_project(
             if not silent:
                 await coder._open_in_ide(step_md)
             for step in plan_steps:
+                line_num = step_md.read_text(encoding="utf-8").count("\n") + 1
                 with step_md.open("a", encoding="utf-8") as f:
                     f.write(f"- [ ] Step {step.id}: {step.title} — {step.description}\n")
                 if not silent:
+                    await coder._open_in_ide(step_md, line=line_num)
                     await voice.speak(
                         f"ステップ{step.id}、{step.title}。{step.description}"
                     )
@@ -805,8 +807,10 @@ async def load_project(
                 await coder._open_in_ide(step_md)
                 for step in plan_steps:
                     mark = "x" if step.id in existing.completed_steps else " "
+                    line_num = step_md.read_text(encoding="utf-8").count("\n") + 1
                     with step_md.open("a", encoding="utf-8") as f:
                         f.write(f"- [{mark}] Step {step.id}: {step.title} — {step.description}\n")
+                    await coder._open_in_ide(step_md, line=line_num)
                     await voice.speak(
                         f"ステップ{step.id}、{step.title}。{step.description}"
                     )

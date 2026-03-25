@@ -125,6 +125,7 @@ class Coder:
                 for i, block in enumerate(blocks):
                     narration_line = next(narration_iter, None)
                     comment_line = next(comment_iter, None)
+                    block_start_line = abs_path.read_text(encoding="utf-8").count("\n") + 1
 
                     log.debug("[CODE] >>> Writing block %d/%d to %s (%d chars)",
                               i + 1, len(blocks), filepath, len(block))
@@ -134,6 +135,8 @@ class Coder:
                         f.write(block)
                     log.debug("[CODE] <<< Block %d written (file size now: %d)",
                               i + 1, abs_path.stat().st_size)
+
+                    await self._open_in_ide(abs_path, line=block_start_line)
 
                     if narration_line:
                         log.debug("[NARR] >>> block %d: %s", i + 1, narration_line[:60])
@@ -205,14 +208,17 @@ class Coder:
                 replacement += _format_comment(comment_line, comment_prefix)
             replacement += new
 
+            edit_pos = content.index(old)
+            edit_line = content[:edit_pos].count("\n") + 1
+
             new_content = content.replace(old, replacement, 1)
             abs_path.write_text(new_content, encoding="utf-8")
             log.debug("[EDIT] Applied edit %d/%d to %s", i + 1, len(edits), filepath)
 
             if filepath not in edited_files:
                 edited_files.append(filepath)
-                if not silent:
-                    await self._open_in_ide(abs_path)
+            if not silent:
+                await self._open_in_ide(abs_path, line=edit_line)
 
             if not silent:
                 narration_line = next(narration_iter, None)
@@ -234,7 +240,7 @@ class Coder:
         abs_path.write_text(skeleton, encoding="utf-8")
         log.info("Wrote skeleton %s", file_path)
 
-    async def _open_in_ide(self, abs_path: Path) -> None:
+    async def _open_in_ide(self, abs_path: Path, *, line: int | None = None) -> None:
         """Open a file in the IDE if ide_open_cmd is configured."""
         import os
         import time
@@ -242,13 +248,16 @@ class Coder:
         if not self.ide_open_cmd:
             log.debug("No IDE open command configured — skipping")
             return
-        log.debug("IDE open: cmd=%s, path=%s, file_exists=%s, PATH=%s",
-                   self.ide_open_cmd, abs_path, abs_path.exists(), os.environ.get("PATH", "N/A"))
+        log.debug("IDE open: cmd=%s, path=%s, line=%s, file_exists=%s, PATH=%s",
+                   self.ide_open_cmd, abs_path, line, abs_path.exists(), os.environ.get("PATH", "N/A"))
         t0 = time.monotonic()
         try:
+            args = list(self.ide_open_cmd)
+            if line is not None:
+                args.extend(["-l", str(line)])
+            args.append(str(abs_path))
             proc = await asyncio.create_subprocess_exec(
-                *self.ide_open_cmd,
-                str(abs_path),
+                *args,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
