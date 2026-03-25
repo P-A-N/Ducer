@@ -22,7 +22,7 @@ Claude Codeに接続し、AIが実装を進めながら音声で逐一解説す�
 
 ## ユーザージャーニー
 
-1. ユーザーがClaude Codeに「作りたいもの」を伝える。自分で実装したい部分がある場合は事前に指定する
+1. ユーザーがClaude Codeに「作りたいもの」を伝える。
 2. Claude Codeが `start_session` でDucerセッションを開始し、使用IDEを確認する
 3. Claude Codeが**理解の順序（cognitive ordering）**でプランを設計し、`set_plan` で登録する。Ducerが音声でプランを読み上げ、ユーザーに確認を取る
 4. ユーザーが「次」と言うたびに、Claude Codeが `write_step` を呼ぶ。DucerがIDEのファイルにコードをブロック単位で書きながら、VoiceManagerが内容をリアルタイムで解説する
