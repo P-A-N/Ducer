@@ -290,40 +290,26 @@ steps:
     buildable: true
     completion_criteria: ビルドが通り、グリッド線が表示される。
 
-  # --- Step 6: ゲームロジック ---
+  # --- Step 6: シェーダー更新（セル色分け） ---
   - id: 6
-    title: Grid.swift — セルデータとゲームロジック
-    description: >
-      Gridクラスで二次元Bool配列を管理。ConwayのルールによるnextGeneration()、
-      ランダム初期化、セルトグル機能を実装。
-    rationale: Game of Lifeの心臓部。描画とは独立したデータモデルなので単体でビルド可能。
-    owner: ai
-    mode: create
-    files: [Models/Grid.swift]
-    buildable: true
-    completion_criteria: ビルドが通る。画面はまだ変わらない。
-
-  # --- Step 7: シェーダー更新 ---
-  - id: 7
     title: GridShaders.metal更新 — セル状態の色分け
     description: >
       フラグメントシェーダーにbuffer(1)でセル状態配列を渡し、
       セルが生きていれば緑、死んでいれば暗い色で描画する。
-    rationale: データモデルとGPU描画を接続。
+    rationale: ゲームロジックより先にGPU側の色分け準備を整える。シェーダー単体でビルド可能。
     owner: ai
     mode: edit
     files: [Shaders/GridShaders.metal]
     buildable: true
     completion_criteria: ビルドが通る。画面はまだ変わらない（バッファ接続は次ステップ）。
 
-  # --- Step 8: GPU バッファ転送 ---
-  - id: 8
-    title: GridRenderer.swift更新 — Gridバッファの転送
+  # --- Step 7: ランダムバッファ表示 ---
+  - id: 7
+    title: GridRenderer.swift更新 — ランダムバッファで色分け表示
     description: >
-      GridのセルBool配列をFloat配列に変換しMTLBufferに書き込み、
-      シェーダーのbuffer(1)にバインドする。ランダム初期配置で初期化。
+      ランダムなFloat配列をMTLBufferに書き込み、シェーダーのbuffer(1)にバインドする。
       画面全体を埋めるようにグリッドサイズを動的に計算し、ランダムなセルが色分け表示される。
-    rationale: CPUとGPUをバッファで繋ぎ、セルの色分け表示が実現する。
+    rationale: Gridクラスなしでもランダムデータで色分け表示を確認できる。GPU描画パイプラインの検証。
     owner: ai
     mode: edit
     files: [Renderer/GridRenderer.swift]
@@ -338,11 +324,37 @@ steps:
         prevention: >
           viewportSizeとcellSizeからグリッドサイズを動的に計算する。
           updateViewportSizeでceil(viewportSize / cellSize)で必要なセル数を算出し、
-          Gridをそのサイズで再生成する。gridSizeは固定値ではなくgrid.width/heightを使う。
+          バッファをそのサイズで再生成する。gridSizeは固定値ではなく動的に計算した値を使う。
         affects: GridRenderer.updateViewportSize、draw内のuniforms.gridSize
 
-  # --- Step 9: タップ操作 ---
+  # --- Step 8: ゲームロジック ---
+  - id: 8
+    title: Grid.swift — セルデータとゲームロジック
+    description: >
+      Gridクラスで二次元Bool配列を管理。ConwayのルールによるnextGeneration()、
+      ランダム初期化、セルトグル機能を実装。
+    rationale: Game of Lifeの心臓部。描画とは独立したデータモデルなので単体でビルド可能。
+    owner: ai
+    mode: create
+    files: [Models/Grid.swift]
+    buildable: true
+    completion_criteria: ビルドが通る。画面はまだ変わらない。
+
+  # --- Step 9: Grid接続 + 自動実行 ---
   - id: 9
+    title: GridRenderer.swift更新 — Grid接続と自動シミュレーション
+    description: >
+      ランダムFloat配列をGridクラスに置き換え、Timerで定期的にnextGeneration()を呼び出して
+      セルを自動進化させる。ゲームロジックの動作を即座に視覚確認できる。
+    rationale: ゲームロジック実装直後に動作確認。セルが自動的に進化する様子が見える。
+    owner: ai
+    mode: edit
+    files: [Renderer/GridRenderer.swift]
+    buildable: true
+    completion_criteria: ビルドが通り、セルが自動的に進化する様子が表示される。
+
+  # --- Step 10: タップ操作 ---
+  - id: 10
     title: MetalGridView.swift更新 — タップでセル切り替え
     description: UITapGestureRecognizerを追加し、タップ座標からグリッド座標に変換してセルのON/OFFを切り替える。
     rationale: インタラクティブ性の導入。ユーザーが盤面を編集できる。
@@ -352,11 +364,11 @@ steps:
     buildable: true
     completion_criteria: ビルドが通り、タップでセルが反転する。
 
-  # --- Step 10: コントロールUI ---
-  - id: 10
+  # --- Step 11: コントロールUI ---
+  - id: 11
     title: SimulationControlView.swift — 再生・停止・リセットUI
     description: 再生/停止ボタン、速度スライダー、リセットボタンをSwiftUIで実装。GameOfLifeApp.swiftのレイアウトも更新。
-    rationale: シミュレーションコントロールで完成。
+    rationale: 既に自動実行されているシミュレーションに停止・速度調整・リセット機能を追加して完成。
     owner: ai
     mode: create
     files: [SimulationControlView.swift, GameOfLifeApp.swift]
