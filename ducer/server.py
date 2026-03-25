@@ -9,6 +9,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
+from . import cache
 from .coder import Coder
 from .models import PlanStep
 from .session import Session
@@ -596,6 +597,27 @@ async def write_step(
     session.record_written_files(step_id, result_files)
     session.mark_step_completed(step_id)
     _update_step_md(session, step_id)
+
+    # Cache the step parameters for future replay
+    if session.spec_path and blocks:
+        try:
+            file_hash = cache.spec_hash(session.spec_path)
+            cache.save_step(
+                spec_path=session.spec_path,
+                file_hash=file_hash,
+                step_id=step_id,
+                params={
+                    "blocks": blocks,
+                    "mode": mode,
+                    "completion_criteria": completion_criteria,
+                    "title": title,
+                    "description": description,
+                    "rationale": rationale,
+                },
+            )
+        except Exception:
+            log.warning("Failed to cache step %d", step_id, exc_info=True)
+
     return {
         "status": "completed",
         "step_id": step_id,
@@ -940,3 +962,96 @@ async def get_step_content(step_id: int) -> dict:
         content["global_gotchas"] = global_gotchas
 
     return {"status": "ok", "step_id": step_id, **content}
+
+
+@mcp.tool()
+async def replay_step(step_id: int) -> dict:
+    """Replay a cached step without consuming Claude tokens.
+
+    Checks the SQLite cache for previously executed write_step parameters
+    and replays them (code writing + narration). If no cache entry exists,
+    returns a miss status so Claude can fall back to normal write_step.
+
+    Parameters
+    ----------
+    step_id : int
+        The step ID to replay from cache.
+    """
+    session = _get_session()
+
+    if not session.spec_path:
+        return {"status": "miss", "reason": "no spec loaded"}
+
+    try:
+        file_hash = cache.spec_hash(session.spec_path)
+    except Exception:
+        return {"status": "miss", "reason": "spec file not readable"}
+
+    cached = cache.load_step(session.spec_path, file_hash, step_id)
+    if cached is None:
+        return {"status": "miss", "step_id": step_id}
+
+    # Replay using write_step logic
+    blocks = cached.get("blocks", [])
+    mode = cached.get("mode", "create")
+    step = next((s for s in session.plan_steps if s.id == step_id), None)
+
+    if step is None:
+        return {"status": "error", "reason": f"Step {step_id} not in plan"}
+
+    # Announce step
+    step_md = session.project_root / "step.md"
+    if step_md.exists():
+        lines = step_md.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines, 1):
+            if f"] {step_id}." in line:
+                await session.coder._open_in_ide(step_md, line=i)
+                break
+    intro = f"ステップ{step_id}。{step.title}。"
+    if step.rationale:
+        intro += step.rationale
+    await session.voice.speak(intro)
+    if step.description:
+        await session.voice.speak(step.description)
+
+    # Execute cached blocks
+    if mode == "edit":
+        if blocks:
+            edited_file = blocks[0]["file"]
+            await session.voice.speak(f"{edited_file} を更新します。")
+        result_files = await session.coder.edit_blocks(blocks)
+    else:
+        session.coder.ensure_files_exist(blocks)
+        result_files = await session.coder.write_blocks(blocks)
+
+    session.record_written_files(step_id, result_files)
+    session.mark_step_completed(step_id)
+    _update_step_md(session, step_id)
+
+    return {
+        "status": "replayed",
+        "step_id": step_id,
+        "files_written": result_files,
+        "buildable": step.buildable,
+        "note": (
+            "IMPORTANT: If buildable=true, Claude Code MUST build the project and verify "
+            "it compiles successfully BEFORE asking the user to confirm. If the build fails, "
+            "Claude Code MUST investigate and fix the error before proceeding. "
+            "If buildable=false, build errors are expected (e.g. referencing types from future steps) "
+            "and can be safely ignored."
+        ),
+    }
+
+
+@mcp.tool()
+async def clear_cache(spec_path: str = "") -> dict:
+    """Clear the step cache.
+
+    Parameters
+    ----------
+    spec_path : str, optional
+        If given, only clear cache entries for this spec file.
+        If empty, clear all cache entries.
+    """
+    count = cache.clear(spec_path or None)
+    return {"status": "cleared", "entries_deleted": count}
