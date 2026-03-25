@@ -761,6 +761,13 @@ async def goto_step(step_number: int) -> dict:
         return {"status": "error", "message": str(e)}
 
     if step_number == 0:
+        # Clear step cache for this spec
+        if session.spec_path:
+            try:
+                cache.clear(session.spec_path)
+                log.info("Cache cleared on reset for spec: %s", session.spec_path)
+            except Exception:
+                log.warning("Failed to clear cache on reset", exc_info=True)
         step_md = session.project_root / "ducer_step.md"
         if step_md.exists():
             step_md.unlink()
