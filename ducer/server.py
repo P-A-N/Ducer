@@ -63,6 +63,13 @@ should be in the user's language (Japanese by default).
   If the core cannot be verified immediately after implementation, restructure
   the step order or insert an intermediate verification step. Never let the
   user implement the core and then wait multiple steps to see it work.
+- **Observable State Rule**: Step titles and descriptions must reflect what the
+  user can observe when the step completes — not the code's eventual purpose.
+  If a step creates code that isn't connected yet (e.g. a shader file without
+  a renderer), use "define" or "prepare" instead of "draw" or "display".
+  Titles/descriptions must not contradict completion_criteria. Example:
+  - Bad: "フラグメントシェーダーでグリッド線を描画する"（画面は変わらない）
+  - Good: "グリッド線描画ロジックをシェーダーに定義する"（画面は変わらない）
 
 ## C. Block-based Code & Narration
 - write_step takes a ``blocks`` array. Each block bundles code, narration,

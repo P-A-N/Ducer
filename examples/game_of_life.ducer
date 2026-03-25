@@ -215,10 +215,10 @@ steps:
 
   # --- Step 3: Metalシェーダー (コードなし = Claude生成) ---
   - id: 3
-    title: GridShaders.metal — フルスクリーングリッド線
+    title: GridShaders.metal — グリッド線描画ロジックを定義
     description: >
-      頂点シェーダーで6頂点のフルスクリーン矩形を生成し、
-      フラグメントシェーダーでfract()を使ってグリッド線を描画する。
+      頂点シェーダーで6頂点のフルスクリーン矩形を定義し、
+      フラグメントシェーダーにグリッド線描画ロジックを準備する。接続はStep 5で行う。
     rationale: Metalシェーダーファイルの追加はSwiftビルドに影響しない。GPUプログラミングの基礎を確立する。
     purpose: scaffold
     owner: ai
@@ -257,10 +257,10 @@ steps:
 
   # --- Step 4: Metalパイプライン (コードなし) ---
   - id: 4
-    title: GridRenderer.swift — Metalパイプライン構築
+    title: GridRenderer.swift — Metalパイプラインを準備
     description: >
-      MTLDeviceからパイプラインステートを構築し、Uniformsを両シェーダーに渡して
-      フルスクリーン矩形を描画するRendererクラス。
+      MTLDeviceからパイプラインステートを構築し、Uniformsを両シェーダーに渡す
+      Rendererクラスを定義する。描画メソッドを実装するが、接続はStep 5で行う。
     rationale: シェーダーとMTKViewを繋ぐ橋渡し役。このステップ単体ではまだ画面に変化なし。
     purpose: scaffold
     owner: ai
@@ -294,10 +294,10 @@ steps:
 
   # --- Step 6: シェーダー更新（セル色分け） ---
   - id: 6
-    title: GridShaders.metal更新 — セル状態の色分け
+    title: GridShaders.metal更新 — セル色分けロジックを追加
     description: >
-      フラグメントシェーダーにbuffer(1)でセル状態配列を渡し、
-      セルが生きていれば緑、死んでいれば暗い色で描画する。
+      フラグメントシェーダーにbuffer(1)でセル状態配列を受け取るロジックを追加する。
+      生存セルは緑、死亡セルは暗い色で表示する準備。バッファ接続はStep 7で行う。
     rationale: ゲームロジックより先にGPU側の色分け準備を整える。シェーダー単体でビルド可能。
     purpose: scaffold
     owner: ai
