@@ -124,6 +124,8 @@ class VoiceManager:
                 stderr=asyncio.subprocess.DEVNULL,
             )
             await self._current_proc.wait()
+            # macOS say exits before audio buffer fully flushes
+            await asyncio.sleep(0.3)
         except Exception:
             log.exception("TTS failed")
         finally:
