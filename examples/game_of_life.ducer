@@ -11,6 +11,7 @@ project:
 
 session:
   ide: Xcode
+  project_path: ../../GameOfLifeSwift/
   granularity: 3
   voice_name: Kyoko
   rate: 200
@@ -21,7 +22,8 @@ scaffolding:
     - Shaders
     - Renderer
     - Models
-  instructions: Xcodeでプロジェクトを開いてください。
+  cleanup:
+    - ContentView.swift
 
 # プロジェクト全体に適用されるgotchas
 gotchas:
@@ -145,7 +147,8 @@ steps:
       - SwiftUIとMetalKitをインポートします。MetalKitがGPU描画パイプラインを提供します。
       - MetalGridViewはUIViewRepresentableプロトコルに準拠します。これでUIKitのMTKViewをSwiftUIに埋め込めます。
       - makeUIViewでMTKViewを生成し、GPUデバイスを取得、clearColorで紺色を設定します。
-      - CoordinatorクラスがMTKViewDelegateとして毎フレームの描画を担当します。drawメソッドでclearColorだけの最小描画を行います。
+      - CoordinatorクラスはNSObjectを継承し、MTKViewDelegateに準拠します。drawableSizeWillChangeはリサイズ時のコールバックです。
+      - drawメソッドが毎フレーム呼ばれます。drawableとdescriptorを取得し、コマンドバッファでclearColorだけの最小描画を実行します。
       - これでアプリを実行すると、紺色一色の画面が表示されるはずです。
     comments:
       - "SwiftUI: UI構造 / MetalKit: GPU描画パイプライン"
@@ -163,6 +166,10 @@ steps:
       - |-
         Coordinator: MTKViewのdelegateとして描画イベントを受け取るクラス
         NSObject継承はMTKViewDelegateのObjective-C互換性のため必要
+      - |-
+        draw: 毎フレーム呼ばれる描画メソッド
+        drawable+descriptor取得 → コマンドバッファ生成 → エンコーダで描画 → present+commit
+        この時点ではclearColorのみ描画（シェーダー接続はStep 5で実施）
     gotchas:
       - problem: "MTKViewDelegateのメソッド名: drawableSizeWillChange であり drawableSizeDidChange ではない"
         cause: Swift protocol naming convention — delegateはリサイズ前に呼ばれる

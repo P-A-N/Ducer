@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import subprocess
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -53,11 +54,16 @@ should be in the user's language (Japanese by default).
   This prevents narration/code-block misalignment.
 - Hand off user-owned sections only when surrounding context is understood.
 
-## C. Narration Style
-- Since one step = one file, narration count must equal the number of
-  blank-line-separated blocks in that file. Coder writes a block first,
-  then plays the corresponding narration so the user can read the code
-  while listening to the explanation.
+## C. Narration & Comments Alignment
+- Since one step = one file, narration count and comments count must both
+  equal the number of blank-line-separated blocks in that file.
+  A "block" is a group of consecutive non-empty lines separated by blank lines.
+  Count carefully before writing narration/comments.
+- Coder writes a block first, then plays the corresponding narration so the
+  user can read the code while listening to the explanation.
+- If narration or comments count does not match the block count, the last
+  blocks will have no narration/comments — this is a design bug. Always
+  verify the count before calling write_step.
 - Lead with "why", not "what":
   - Good: "We need to measure distance between particles, so we calculate the vector difference."
   - Bad: "We call the subtract function."
@@ -121,6 +127,58 @@ Step structure example (passed to set_plan):
   before proceeding to step N.
 - Check ducer://plan/current after goto_step to confirm the current state.
 """
+
+
+def _generate_xcode_project(base_dir: Path, proj_name: str, project: dict) -> None:
+    """Generate an Xcode project using xcodegen.
+
+    Creates project.yml, runs xcodegen, then removes project.yml.
+    """
+    proj_dir = base_dir / proj_name
+    source_dir = proj_dir / proj_name
+    source_dir.mkdir(parents=True, exist_ok=True)
+
+    # Create empty step.md so xcodegen includes it in the project
+    step_md = source_dir / "step.md"
+    if not step_md.exists():
+        step_md.write_text("", encoding="utf-8")
+
+    platform = project.get("platform", "ios").lower()
+    platform_map = {"ios": "iOS", "macos": "macOS", "tvos": "tvOS", "watchos": "watchOS"}
+    xcodegen_platform = platform_map.get(platform, "iOS")
+
+    project_yml = proj_dir / "project.yml"
+    project_yml.write_text(
+        f"name: {proj_name}\n"
+        f"options:\n"
+        f"  projectFormat: xcode16_0\n"
+        f"  defaultSourceDirectoryType: syncedFolder\n"
+        f"targets:\n"
+        f"  {proj_name}:\n"
+        f"    type: application\n"
+        f"    platform: {xcodegen_platform}\n"
+        f"    sources:\n"
+        f"      - {proj_name}\n"
+        f"    settings:\n"
+        f"      PRODUCT_BUNDLE_IDENTIFIER: com.example.{proj_name}\n",
+        encoding="utf-8",
+    )
+
+    subprocess.run(
+        ["xcodegen", "generate"],
+        cwd=proj_dir,
+        check=True,
+        capture_output=True,
+    )
+    log.info("Generated Xcode project: %s", proj_dir / f"{proj_name}.xcodeproj")
+
+    project_yml.unlink()
+    log.info("Removed project.yml")
+
+    # Open in Xcode
+    xcodeproj = proj_dir / f"{proj_name}.xcodeproj"
+    subprocess.run(["open", str(xcodeproj)], check=True)
+    log.info("Opened Xcode project: %s", xcodeproj)
 
 
 def _ide_to_open_cmd(ide: str) -> list[str] | None:
@@ -337,6 +395,11 @@ async def write_step(
 ) -> dict:
     """Write code for a step with block-by-block narration.
 
+    IMPORTANT: All text parameters (narration, comments, completion_criteria,
+    title, description, rationale) MUST be passed as plain text, not unicode
+    escape sequences. For example, pass "日本語テキスト" directly, never
+    "\\u65e5\\u672c\\u8a9e". Unicode escapes will be read aloud as-is by TTS.
+
     IMPORTANT: Claude MUST use extended thinking when writing step code.
     The code must be correct, complete, and consistent with the plan's
     buildable flag. If buildable=True, the code must compile with all
@@ -439,9 +502,6 @@ async def write_step(
         result_files = await session.coder.write_files(files, narration, comments, silent=silent)
 
     session.record_written_files(step_id, result_files)
-
-    if not silent and completion_criteria:
-        await session.voice.speak(f"このステップの確認ポイント：{completion_criteria}")
 
     if not silent and not step.buildable:
         await session.voice.speak(
@@ -606,7 +666,7 @@ async def get_session_status() -> dict:
 @mcp.tool()
 async def load_project(
     spec_path: str,
-    project_root: str,
+    project_root: str = "",
 ) -> dict:
     """Load a project spec JSON file and set up a complete session.
 
@@ -618,8 +678,10 @@ async def load_project(
     ----------
     spec_path : str
         Path to the spec JSON file.
-    project_root : str
+    project_root : str, optional
         Path to the project directory where code will be written.
+        If empty, resolved from session.project_path in the spec file
+        (relative to the spec file's directory).
     """
     global _session
 
@@ -635,8 +697,32 @@ async def load_project(
     project = spec["project"]
     config = get_session_config(spec)
 
-    # 2. Set up session (similar to start_session)
-    root = Path(project_root).resolve()
+    # 2. Resolve project base directory
+    if not project_root and config["project_path"]:
+        # Resolve relative to the spec file's directory
+        spec_dir = Path(spec_path).resolve().parent
+        base_dir = (spec_dir / config["project_path"]).resolve()
+    elif project_root:
+        base_dir = Path(project_root).resolve()
+    else:
+        raise ValueError(
+            "project_root not specified and session.project_path not found in spec file"
+        )
+
+    base_dir.mkdir(parents=True, exist_ok=True)
+
+    # 2a. Auto-generate Xcode project if needed
+    if config["ide"] == "Xcode":
+        proj_name = project["name"].replace(" ", "").lower()
+        proj_dir = base_dir / proj_name
+        xcodeproj = proj_dir / f"{proj_name}.xcodeproj"
+        root = proj_dir / proj_name  # source directory
+        if not xcodeproj.exists():
+            _generate_xcode_project(base_dir, proj_name, project)
+    else:
+        root = base_dir
+
+    # 3. Set up session (similar to start_session)
     root.mkdir(parents=True, exist_ok=True)
 
     ide_open_cmd = _ide_to_open_cmd(config["ide"])
@@ -656,9 +742,33 @@ async def load_project(
     existing = Session.load(root, coder, voice)
     if existing is not None and existing.spec_path == str(Path(spec_path).resolve()):
         _session = existing
-        await voice.speak(
-            f"Ducerセッションを再開します。プロジェクト「{existing.project_name}」。"
-        )
+        # If plan was cleared (e.g. by goto_step(0)), restore from .ducer file
+        if not existing.plan_steps:
+            plan_steps = extract_plan_steps(spec)
+            existing.set_plan(plan_steps)
+
+            # Recreate step.md and narrate steps
+            step_md = root / "step.md"
+            step_md.write_text(
+                f"# {existing.project_name} 実装ステップ\n\n",
+                encoding="utf-8",
+            )
+            await voice.speak(
+                f"セッションをリセットしました。プロジェクト「{existing.project_name}」を最初から始めます。"
+                f"全部で{len(plan_steps)}ステップあります。"
+            )
+            await coder._open_in_ide(step_md)
+            for step in plan_steps:
+                with step_md.open("a", encoding="utf-8") as f:
+                    f.write(f"- [ ] Step {step.id}: {step.title} — {step.description}\n")
+                await voice.speak(
+                    f"ステップ{step.id}、{step.title}。{step.description}"
+                )
+            await voice.speak("このステップで良いですか？")
+        else:
+            await voice.speak(
+                f"Ducerセッションを再開します。プロジェクト「{existing.project_name}」。"
+            )
         return {"status": "resumed", **existing.to_plan_dict()}
 
     _session = Session(
@@ -682,6 +792,11 @@ async def load_project(
             fpath.parent.mkdir(parents=True, exist_ok=True)
             fpath.write_text(content, encoding="utf-8")
             log.info("Created scaffolding file: %s", filepath)
+        for filepath in scaffolding.get("cleanup", []):
+            fpath = root / filepath
+            if fpath.exists():
+                fpath.unlink()
+                log.info("Cleaned up file: %s", filepath)
         instructions = scaffolding.get("instructions")
         if instructions:
             await voice.speak(instructions)

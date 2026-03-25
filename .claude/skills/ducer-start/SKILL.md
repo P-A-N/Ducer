@@ -1,6 +1,6 @@
 ---
 name: ducer-start
-description: .ducerファイルからducerセッションを開始する。例: /ducer-start examples/game_of_life.ducer /path/to/project
+description: .ducerファイルからducerセッションを開始する。例: /ducer-start examples/game_of_life.ducer [/path/to/project]
 allowed-tools: Bash, Read, Glob, mcp__ducer__load_project, mcp__ducer__get_session_status, mcp__ducer__speak, AskUserQuestion
 ---
 
@@ -29,13 +29,19 @@ allowed-tools: Bash, Read, Glob, mcp__ducer__load_project, mcp__ducer__get_sessi
 
 ### 3. .ducerファイルを読んでプロジェクト情報を把握
 
-ファイルを読み込み、`project` セクションから以下を確認する:
-- プロジェクト名
-- プラットフォーム（ios, macos, web等）
-- 言語・フレームワーク
-- IDE（`session.ide`）
+ファイルを読み込み、以下を確認する:
+- `project` セクション: プロジェクト名、プラットフォーム、言語・フレームワーク
+- `session` セクション: IDE、`project_path`の有無
 
-### 4. IDEでプロジェクト作成をユーザーに依頼
+### 4. プロジェクトディレクトリの解決（3段階）
+
+以下の優先順位でプロジェクトディレクトリを決定する:
+
+1. **第2引数が指定されている場合**: そのパスを`project_root`として使う（上書き）
+2. **`.ducer`ファイルに`session.project_path`がある場合**: `load_project`に`project_root`を渡さず、サーバー側で`.ducer`ファイルからの相対パスとして自動解決させる
+3. **どちらもない場合**: ユーザーにIDEでプロジェクトを作成してもらい、ソースファイルがあるディレクトリのパスを聞く
+
+### 5. IDEでプロジェクト作成（ステップ4で第3ケースの場合のみ）
 
 ユーザーにIDE（Xcode等）で新規プロジェクトを作成してもらう。
 `speak` ツールで音声案内しながら以下を伝える:
@@ -43,31 +49,34 @@ allowed-tools: Bash, Read, Glob, mcp__ducer__load_project, mcp__ducer__get_sessi
 - 「まず、{IDE}で新しいプロジェクトを作成してください」
 - プラットフォーム・テンプレートの指定（例: iOS App, SwiftUI）
 - プロジェクト名の指定
-- 保存先の指定（第2引数があればそのパス、なければユーザーに任せる）
 - 「作成が終わったら、プロジェクトのソースファイルがあるディレクトリのパスを教えてください」
 
 **ユーザーの応答を待つ。**
 
-### 5. プロジェクトディレクトリの確認
-
-- 第2引数で指定済みの場合: そのパスを使う
-- ユーザーが教えてくれた場合: そのパスを使う
-
-ディレクトリが存在しない場合はエラーを表示して終了。
+ユーザーからパスを受け取ったら、ディレクトリの存在を確認する。
+存在しない場合はエラーを表示して終了。
 
 ### 6. セッション開始
 
 `load_project` MCPツールを呼び出す:
 
-```
-load_project(
-  spec_path=<.ducerファイルの絶対パス>,
-  project_root=<プロジェクトディレクトリの絶対パス>
-)
-```
+- **第2引数またはユーザー指定のパスがある場合**:
+  ```
+  load_project(
+    spec_path=<.ducerファイルの絶対パス>,
+    project_root=<プロジェクトディレクトリの絶対パス>
+  )
+  ```
+
+- **`.ducer`ファイルの`session.project_path`を使う場合**:
+  ```
+  load_project(
+    spec_path=<.ducerファイルの絶対パス>
+  )
+  ```
 
 ### 7. 結果の報告
 
-- 成功: プロジェクト名、ステップ数、gotchasの有無を報告し、「`/step` で最初のステップを開始できます」と案内する
+- 成功: プロジェクト名、ステップ数を報告し、「`/step` で最初のステップを開始できます」と案内する
 - resumed: 既存セッションが再開された旨を報告
 - エラー: エラー内容を表示

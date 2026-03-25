@@ -20,8 +20,15 @@ allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_ses
 
 1. `goto_step(0)` を呼び出す
 2. 全生成ファイルとプランが削除される
-3. ユーザーに「リセット完了。新しいプランを設計しますか？」と確認する
-4. ユーザーが承認したら `start_session` → プラン設計 → `set_plan` の流れで再開
+3. `get_session_status` で `has_spec` を確認する
+4. **`.ducer`ファイルがある場合（`has_spec: true`）:**
+   - `load_project(spec_path, project_root)` で`.ducer`ファイルを読み込む
+   - 再設計は行わない（`.ducer`ファイルの定義をそのまま使う）
+   - サーバー側がstep.md作成・IDEで開く・ステップ読み上げ・「このステップで良いですか？」の確認を自動で行う
+   - ユーザーが承認したら、そのままステップ1の実行に進む（「引数なしの場合」のフローを実行する）
+5. **`.ducer`ファイルがない場合:**
+   - ユーザーに「リセット完了。新しいプランを設計しますか？」と確認する
+   - ユーザーが承認したら `start_session` → プラン設計 → `set_plan` の流れで再開
 
 ### 引数が `N`（1以上）の場合: ステップNに移動
 
@@ -50,9 +57,9 @@ allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_ses
    - コンパイルは通るが実行時にクラッシュするバグ（配列範囲外アクセス等）を検出するため
 3. **ユーザーの確認を待つ**: 実行確認の結果を受けてから次のステップに進む
 
-## Spec連携（specがロードされている場合）
+## .ducerファイル連携（.ducerファイルがロードされている場合）
 
-`get_session_status` の結果に `has_spec: true` がある場合、以下のフローに従う:
+`get_session_status` の結果に `has_spec: true` がある場合、.ducerファイルがロードされている。以下のフローに従う:
 
 ### gotchasの確認
 1. `next_step_gotchas` に含まれるgotchasを**全て確認**してからコードを書く
@@ -61,7 +68,7 @@ allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_ses
 
 ### コード取得と実行
 1. `next_step_has_code` が `true` の場合:
-   - `get_step_content(step_id)` でspecからcode/narration/commentsを取得する
+   - `get_step_content(step_id)` で.ducerファイルからcode/narration/commentsを取得する
    - 取得した内容をそのまま `write_step` に渡す（自分で生成しない）
    - mode が `"edit"` の場合は `edits` パラメータを使う
 2. `next_step_has_code` が `false` または `has_spec` がない場合:

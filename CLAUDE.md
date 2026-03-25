@@ -17,7 +17,14 @@
 - AIが開発しているのはDucerとclaude codeのSKILLであって、Game of lifeはその二つが作り上げる成果物である。よって、ユーザーの指示はすべてDucerとSKILLに反映されなければならない
 - AIは全てのチャットの冒頭にこの14原則を逐語的に必ず画面出力してから対応する
 
+## 用語
+
+- プロジェクト定義ファイルは「.ducerファイル」と呼ぶ（「spec」は使わない）
+
 ## 環境設定
 
 - ducer MCPサーバーの起動には仮想環境の有効化が必要: `source .venv/bin/activate`
 - `.mcp.json` の `command` は `python`（venv有効化後に使えるようになる）
+- ducer MCPサーバーのログ: `/tmp/ducer.log`
+  - リアルタイム確認: `tail -f /tmp/ducer.log`
+- AIはセッション開始時にログの場所を表示する: `📋 Ducerログ: /tmp/ducer.log (tail -f /tmp/ducer.log)`

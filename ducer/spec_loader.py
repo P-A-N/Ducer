@@ -78,6 +78,36 @@ def load_spec(spec_path: str) -> dict:
         if "owner" not in step:
             raise ValueError(f"Step {step.get('id', i)} missing required field: owner")
 
+    # Validate narration/comments count vs code block count
+    for step in steps:
+        code = step.get("code")
+        if not code:
+            continue
+        narration = step.get("narration", [])
+        comments = step.get("comments", [])
+        step_id = step.get("id", "?")
+        for filename, source in code.items():
+            # Count blank-line-separated blocks
+            blocks = 0
+            in_block = False
+            for line in source.split("\n"):
+                if line.strip():
+                    if not in_block:
+                        blocks += 1
+                        in_block = True
+                else:
+                    in_block = False
+            if narration and len(narration) < blocks:
+                log.warning(
+                    "Step %s (%s): narration count (%d) < code blocks (%d)",
+                    step_id, filename, len(narration), blocks,
+                )
+            if comments and len(comments) < blocks:
+                log.warning(
+                    "Step %s (%s): comments count (%d) < code blocks (%d)",
+                    step_id, filename, len(comments), blocks,
+                )
+
     log.info("Loaded spec: %s (%d steps)", project["name"], len(steps))
     return raw
 
@@ -186,6 +216,7 @@ def get_session_config(spec: dict) -> dict:
     session = spec.get("session", {})
     return {
         "ide": session.get("ide", ""),
+        "project_path": session.get("project_path", ""),
         "granularity": session.get("granularity", 3),
         "voice_name": session.get("voice_name", "Kyoko"),
         "rate": session.get("rate", 200),
