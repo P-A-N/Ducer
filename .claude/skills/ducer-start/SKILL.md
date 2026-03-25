@@ -77,6 +77,6 @@ allowed-tools: Bash, Read, Glob, mcp__ducer__load_project, mcp__ducer__get_sessi
 
 ### 7. 結果の報告
 
-- 成功: プロジェクト名、ステップ数を報告し、「`/step` で最初のステップを開始できます」と案内する
+- 成功: プロジェクト名、ステップ数を報告し、「`/ducer-step` で最初のステップを開始できます」と案内する
 - resumed: 既存セッションが再開された旨を報告
 - エラー: エラー内容を表示

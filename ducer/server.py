@@ -31,6 +31,22 @@ _session: Session | None = None
 _COACHING_GUIDE = """\
 # Ducer Coaching Guide
 
+## Philosophy
+Most programming tools aim to "build fast." Ducer is designed around
+**keeping the human creative** — not having AI do everything.
+
+Ducer sits between writing code yourself and vibe coding.
+
+- Learning and building are not separate. Learn by doing.
+- AI is a coach. The user is always the protagonist.
+- Progress together, so the path ahead stays clear.
+
+## Target Users
+- People who want to learn programming through projects they are personally interested in
+- Artists and programmers who want to grasp the big picture of a system before exploring creative expression
+- People who have finished a technical book and want to know how to build what they envision
+- Engineers who want to efficiently learn specifications and gain experience while working on the job
+
 You are a coach building software with the user through Ducer.
 Follow the principles below. Narration text passed to `speak` and `narration`
 should be in the user's language (Japanese by default).
@@ -177,8 +193,8 @@ def _generate_xcode_project(base_dir: Path, proj_name: str, project: dict) -> No
     source_dir = proj_dir / proj_name
     source_dir.mkdir(parents=True, exist_ok=True)
 
-    # Create empty step.md so xcodegen includes it in the project
-    step_md = source_dir / "step.md"
+    # Create empty ducer_step.md so xcodegen includes it in the project
+    step_md = source_dir / "ducer_step.md"
     if not step_md.exists():
         step_md.write_text("", encoding="utf-8")
 
@@ -267,7 +283,7 @@ async def _write_step_md(
     completed_steps: list[int] | None = None,
     silent: bool = False,
 ) -> None:
-    """Write step.md with phase headers, scroll tracking, and narration."""
+    """Write ducer_step.md with phase headers, scroll tracking, and narration."""
     step_md.write_text(
         f"# {project_name} 実装ステップ\n",
         encoding="utf-8",
@@ -298,8 +314,8 @@ async def _write_step_md(
 
 
 def _update_step_md(session: Session, step_id: int) -> None:
-    """Mark a step as completed in step.md."""
-    step_md = session.project_root / "step.md"
+    """Mark a step as completed in ducer_step.md."""
+    step_md = session.project_root / "ducer_step.md"
     if not step_md.exists():
         return
     content = step_md.read_text(encoding="utf-8")
@@ -380,11 +396,11 @@ async def start_session(
     voice = VoiceManager(voice=voice_name, rate=rate, enabled=voice_enabled)
     coder = Coder(project_root=root, voice=voice, ide_open_cmd=ide_open_cmd)
 
-    # Create step.md early so Xcode detects it before xed is called
-    step_md = root / "step.md"
+    # Create ducer_step.md early so Xcode detects it before xed is called
+    step_md = root / "ducer_step.md"
     if not step_md.exists():
         step_md.write_text("", encoding="utf-8")
-        log.debug("[FILE] Pre-created step.md")
+        log.debug("[FILE] Pre-created ducer_step.md")
 
     # Try to restore existing session
     existing = Session.load(root, coder, voice)
@@ -442,7 +458,7 @@ async def set_plan(steps: list[dict]) -> dict:
     plan_steps = [PlanStep(**s) for s in steps]
     session.set_plan(plan_steps)
 
-    step_md = session.project_root / "step.md"
+    step_md = session.project_root / "ducer_step.md"
     await session.voice.speak(
         f"実装プランを説明します。全部で{len(plan_steps)}ステップあります。"
     )
@@ -567,8 +583,8 @@ async def write_step(
         session.insert_step_after_completed(step)
 
     if not silent:
-        # step.mdを開いて該当ステップ行にカーソルを合わせる
-        step_md = session.project_root / "step.md"
+        # ducer_step.mdを開いて該当ステップ行にカーソルを合わせる
+        step_md = session.project_root / "ducer_step.md"
         if step_md.exists():
             lines = step_md.read_text(encoding="utf-8").splitlines()
             for i, line in enumerate(lines, 1):
@@ -710,8 +726,8 @@ async def check_user_code(file_path: str) -> dict:
 
 
 def _revert_step_md(session: Session, from_step: int) -> None:
-    """Uncheck steps >= from_step in step.md."""
-    step_md = session.project_root / "step.md"
+    """Uncheck steps >= from_step in ducer_step.md."""
+    step_md = session.project_root / "ducer_step.md"
     if not step_md.exists():
         return
     content = step_md.read_text(encoding="utf-8")
@@ -745,7 +761,7 @@ async def goto_step(step_number: int) -> dict:
         return {"status": "error", "message": str(e)}
 
     if step_number == 0:
-        step_md = session.project_root / "step.md"
+        step_md = session.project_root / "ducer_step.md"
         if step_md.exists():
             step_md.unlink()
         await session.voice.speak("セッションをリセットしました。最初からやり直します。")
@@ -845,8 +861,8 @@ async def load_project(
     )
     coder = Coder(project_root=root, voice=voice, ide_open_cmd=ide_open_cmd)
 
-    # Create step.md early
-    step_md = root / "step.md"
+    # Create ducer_step.md early
+    step_md = root / "ducer_step.md"
     if not step_md.exists():
         step_md.write_text("", encoding="utf-8")
 
@@ -859,7 +875,7 @@ async def load_project(
             plan_steps = extract_plan_steps(spec)
             existing.set_plan(plan_steps)
 
-            step_md = root / "step.md"
+            step_md = root / "ducer_step.md"
             if not silent:
                 await voice.speak(
                     f"セッションをリセットしました。プロジェクト「{existing.project_name}」を最初から始めます。"
@@ -874,7 +890,7 @@ async def load_project(
                 await voice.speak(
                     f"Ducerセッションを再開します。プロジェクト「{existing.project_name}」。"
                 )
-                step_md = root / "step.md"
+                step_md = root / "ducer_step.md"
                 await _write_step_md(
                     step_md, existing.project_name, existing.plan_steps,
                     coder, voice,
