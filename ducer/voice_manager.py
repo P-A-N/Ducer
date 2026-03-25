@@ -25,8 +25,10 @@ def _decompose_identifiers(text: str) -> str:
         # Split acronym runs followed by a capitalised word,
         # e.g. "MTKView" -> "MTK" + "View", then spell acronym.
         parts: list[str] = []
+        # Words that should be read as-is, not spelled out
+        _WHOLE_WORDS = {"ON", "OFF", "OK", "IF", "OR", "NO", "DO", "GO", "UP", "IN", "IT", "IS", "AT", "TO", "SO", "OF"}
         for segment in re.findall(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]+$|[A-Z][a-z]*|[a-z]+", word):
-            if segment.isupper() and len(segment) > 1:
+            if segment.isupper() and len(segment) > 1 and segment not in _WHOLE_WORDS:
                 # Spell out acronym letter by letter with brief pauses
                 parts.append(" [[slnc 20]] ".join(segment))
             else:
@@ -41,9 +43,9 @@ def _decompose_identifiers(text: str) -> str:
         _split_identifier,
         text,
     )
-    # Ensure spaces between CJK characters and Latin text
-    result = re.sub(r"(?<=[^\s\x00-\x7F])(?=[A-Za-z])", " ", result)
-    result = re.sub(r"(?<=[A-Za-z])(?=[^\s\x00-\x7F])", " ", result)
+    # Ensure pauses between CJK characters and Latin text
+    result = re.sub(r"(?<=[^\s\x00-\x7F])(?=[A-Za-z])", " [[slnc 100]] ", result)
+    result = re.sub(r"(?<=[A-Za-z])(?=[^\s\x00-\x7F])", " [[slnc 100]] ", result)
     return result
 
 
