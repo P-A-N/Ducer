@@ -98,6 +98,11 @@ Handoff is where user creativity shines.
    - Ad-hoc fixes (build errors, etc.) also use write_step.
      If step_id is not in the plan, a new step is auto-inserted
      after the last completed step.
+   - IMPORTANT: After each step where buildable=true, Claude Code MUST
+     build the project (e.g. via xcode MCP or xcodebuild) and verify
+     it compiles before reporting completion to the user. If the build
+     fails, fix the error before proceeding. Do not ask the user to
+     build — build it yourself.
 4. execute_handoff — hand off to the user. Open written files in the IDE.
 5. check_user_code — read and evaluate user-written code.
 6. speak — play arbitrary TTS narration.

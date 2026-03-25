@@ -45,6 +45,16 @@ gotchas:
       短辺に合わせてgridScaleを補正する。aspect > 1ならgridScale.x *= aspect。
     scope: グリッド描画シェーダー全般
 
+  - problem: アスペクト比補正でグリッドデータ範囲外が発生する
+    cause: >
+      アスペクト比補正によりgridSize以上のセルが画面に表示されるが、
+      セルデータはgridSize分しかないため、データ範囲外の領域が片側に偏って表示される。
+    prevention: >
+      フラグメントシェーダーでセル座標計算時にオフセットを適用してグリッドをセンタリングする。
+      offset = (viewportSize - gridSize * cellSize) * 0.5。
+      範囲外のセルは背景色で描画する。
+    scope: セル状態の色分けシェーダー
+
   - problem: グリッド線の太さが不均一（濃い線と薄い線が混在）
     cause: >
       UV空間でlineWidthを比率指定すると、セルサイズがピクセル境界に揃わず
@@ -61,6 +71,15 @@ gotchas:
       Did と間違えるとプロトコル準拠エラーでビルドが通らない。
     prevention: "正確なシグネチャ: func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize)"
     scope: MTKViewDelegate実装全般
+
+  - problem: GridRendererのviewportSizeがprivateでタップ座標変換から参照できない
+    cause: >
+      タップ座標→グリッド座標変換にはviewportSizeとcellSizeの計算が必要だが、
+      GridRendererのviewportSizeがprivateだとCoordinatorから読めない。
+    prevention: >
+      viewportSizeのアクセスレベルをprivate(set)にする。
+      外部からの読み取りは許可し、書き込みはupdateViewportSize経由のみにする。
+    scope: タップ操作でのグリッド座標変換
 
 user_owned:
   - file: Models/GameLogic.swift
@@ -303,12 +322,24 @@ steps:
     description: >
       GridのセルBool配列をFloat配列に変換しMTLBufferに書き込み、
       シェーダーのbuffer(1)にバインドする。ランダム初期配置で初期化。
+      画面全体を埋めるようにグリッドサイズを動的に計算し、ランダムなセルが色分け表示される。
     rationale: CPUとGPUをバッファで繋ぎ、セルの色分け表示が実現する。
     owner: ai
     mode: edit
     files: [Renderer/GridRenderer.swift]
     buildable: true
     completion_criteria: ビルドが通り、ランダム配置のセルが色分け表示される。
+    gotchas:
+      - problem: グリッドサイズ固定だと画面の一部しかセルが表示されない
+        cause: >
+          アスペクト比補正でセルを正方形にすると、固定gridSize(例:32x32)では
+          画面全体をカバーできず、データのない領域が生じる。
+          タップ操作でも反応しないエリアができてUXが悪い。
+        prevention: >
+          viewportSizeとcellSizeからグリッドサイズを動的に計算する。
+          updateViewportSizeでceil(viewportSize / cellSize)で必要なセル数を算出し、
+          Gridをそのサイズで再生成する。gridSizeは固定値ではなくgrid.width/heightを使う。
+        affects: GridRenderer.updateViewportSize、draw内のuniforms.gridSize
 
   # --- Step 9: タップ操作 ---
   - id: 9
