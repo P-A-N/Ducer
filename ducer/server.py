@@ -266,7 +266,7 @@ async def _write_step_md(
     completed_steps: list[int] | None = None,
     silent: bool = False,
 ) -> None:
-    """Write step.md as a table with phase headers, scroll tracking, and narration."""
+    """Write step.md with phase headers, scroll tracking, and narration."""
     step_md.write_text(
         f"# {project_name} 実装ステップ\n",
         encoding="utf-8",
@@ -274,25 +274,17 @@ async def _write_step_md(
     if not silent:
         await coder._open_in_ide(step_md)
     prev_purpose = ""
-    table_started = False
     for step in steps:
         header = _phase_header_for(step, prev_purpose)
-        if header:
-            table_started = False
         line_num = step_md.read_text(encoding="utf-8").count("\n") + 1
         mark = " "
         if completed_steps and step.id in completed_steps:
             mark = "x"
-        files_str = ", ".join(step.files) if step.files else ""
         criteria = step.completion_criteria or ""
         with step_md.open("a", encoding="utf-8") as f:
             if header:
                 f.write(header)
-            if not table_started:
-                f.write("\n| | # | File | Title | 観測結果 |\n")
-                f.write("|---|---|------|-------|--------|\n")
-                table_started = True
-            f.write(f"| [{mark}] | {step.id} | {files_str} | {step.title} | {criteria} |\n")
+            f.write(f"- [{mark}] {step.id}. {step.title} — {step.description} [状態: {criteria}]\n")
         if step.purpose:
             prev_purpose = step.purpose
         if not silent:
@@ -311,8 +303,8 @@ def _update_step_md(session: Session, step_id: int) -> None:
         return
     content = step_md.read_text(encoding="utf-8")
     content = content.replace(
-        f"| [ ] | {step_id} |",
-        f"| [x] | {step_id} |",
+        f"- [ ] {step_id}.",
+        f"- [x] {step_id}.",
     )
     step_md.write_text(content, encoding="utf-8")
 
@@ -579,7 +571,7 @@ async def write_step(
         if step_md.exists():
             lines = step_md.read_text(encoding="utf-8").splitlines()
             for i, line in enumerate(lines, 1):
-                if f"| {step_id} |" in line:
+                if f"] {step_id}." in line:
                     await session.coder._open_in_ide(step_md, line=i)
                     break
         intro = f"ステップ{step_id}。{step.title}。"
@@ -711,8 +703,8 @@ def _revert_step_md(session: Session, from_step: int) -> None:
     for step in session.plan_steps:
         if step.id >= from_step:
             content = content.replace(
-                f"| [x] | {step.id} |",
-                f"| [ ] | {step.id} |",
+                f"- [x] {step.id}.",
+                f"- [ ] {step.id}.",
             )
     step_md.write_text(content, encoding="utf-8")
 
