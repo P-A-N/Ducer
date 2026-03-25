@@ -618,6 +618,7 @@ async def write_step(
     if session.spec_path and blocks:
         try:
             file_hash = cache.spec_hash(session.spec_path)
+            log.info("[CACHE] SAVE step %d to cache", step_id)
             cache.save_step(
                 spec_path=session.spec_path,
                 file_hash=file_hash,
@@ -1008,7 +1009,10 @@ async def replay_step(step_id: int, silent: bool = False) -> dict:
 
     cached = cache.load_step(session.spec_path, file_hash, step_id)
     if cached is None:
+        log.info("[CACHE] MISS step %d (no cache entry)", step_id)
         return {"status": "miss", "step_id": step_id}
+
+    log.info("[CACHE] HIT step %d — replaying from cache", step_id)
 
     # Replay using write_step logic
     blocks = cached.get("blocks", [])
