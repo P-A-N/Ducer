@@ -1,7 +1,7 @@
 ---
 name: ducer-redesign
 description: .ducerファイルがあるプロジェクトでも強制的にプランを再設計する。.ducerファイルのgotchasは引き継ぐ。
-allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_session, mcp__ducer__set_plan, mcp__ducer__goto_step, mcp__ducer__speak, mcp__ducer__get_session_status, mcp__ducer__load_project, mcp__ducer__get_step_content
+allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_session, mcp__ducer__set_plan, mcp__ducer__goto_step, mcp__ducer__speak, mcp__ducer__get_session_status, mcp__ducer__load_project, mcp__ducer__get_step_content, mcp__ducer__clear_cache
 ---
 
 # ducer-redesign: プランの強制再設計
@@ -32,9 +32,10 @@ allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_ses
 
 `.ducer`ファイルのパスは `get_session_status` の結果にある `spec_path` から取得し、Readツールで読む。
 
-### 3. リセット
+### 3. キャッシュクリアとリセット
 
-`goto_step(0)` で全ステップをリセットする。
+1. `clear_cache(spec_path)` でこのプロジェクトのステップキャッシュをクリアする
+2. `goto_step(0)` で全ステップをリセットする
 
 ### 4. プラン設計
 

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
+from . import cache
 from .coder import Coder
 from .models import PlanStep
 from .session import Session
@@ -362,6 +363,11 @@ async def start_session(
     project_root: str,
     project_name: str,
     granularity: int = 3,
+    tts_backend: str = "openai",
+    tts_model: str = "tts-1",
+    tts_voice: str = "alloy",
+    tts_speed: float = 1.0,
+    tts_instructions: str = "",
     voice_name: str = "Kyoko",
     rate: int = 200,
     voice_enabled: bool = True,
@@ -377,10 +383,18 @@ async def start_session(
         Display name for the project.
     granularity : int
         Explanation granularity (1=coarse, 5=fine). Default: 3.
+    tts_backend : str
+        TTS backend: "openai" (default) or "say". OpenAI requires OPENAI_API_KEY.
+    tts_model : str
+        OpenAI TTS model: "tts-1" or "tts-1-hd". Default: "tts-1".
+    tts_voice : str
+        OpenAI voice: alloy, echo, fable, onyx, nova, shimmer. Default: "nova".
+    tts_speed : float
+        OpenAI TTS speed (0.25-4.0). Default: 0.9.
     voice_name : str
-        macOS voice name. Default: Kyoko.
+        macOS voice name for say backend. Default: Kyoko.
     rate : int
-        Speech rate in WPM. Default: 200.
+        Speech rate in WPM for say backend. Default: 200.
     voice_enabled : bool
         Set False to disable TTS. Default: True.
     ide : str
@@ -392,7 +406,16 @@ async def start_session(
     root.mkdir(parents=True, exist_ok=True)
 
     ide_open_cmd = _ide_to_open_cmd(ide)
-    voice = VoiceManager(voice=voice_name, rate=rate, enabled=voice_enabled)
+    voice = VoiceManager(
+        backend=tts_backend,
+        voice=voice_name,
+        rate=rate,
+        tts_model=tts_model,
+        tts_voice=tts_voice,
+        tts_speed=tts_speed,
+        tts_instructions=tts_instructions,
+        enabled=voice_enabled,
+    )
     coder = Coder(project_root=root, voice=voice, ide_open_cmd=ide_open_cmd)
 
     # Create ducer_step.md early so Xcode detects it before xed is called
@@ -612,6 +635,28 @@ async def write_step(
     session.record_written_files(step_id, result_files)
     session.mark_step_completed(step_id)
     _update_step_md(session, step_id)
+
+    # Cache the step parameters for future replay
+    if session.spec_path and blocks:
+        try:
+            file_hash = cache.spec_hash(session.spec_path)
+            log.info("[CACHE] SAVE step %d to cache", step_id)
+            cache.save_step(
+                spec_path=session.spec_path,
+                file_hash=file_hash,
+                step_id=step_id,
+                params={
+                    "blocks": blocks,
+                    "mode": mode,
+                    "completion_criteria": completion_criteria,
+                    "title": title,
+                    "description": description,
+                    "rationale": rationale,
+                },
+            )
+        except Exception:
+            log.warning("Failed to cache step %d", step_id, exc_info=True)
+
     return {
         "status": "completed",
         "step_id": step_id,
@@ -833,8 +878,13 @@ async def load_project(
 
     ide_open_cmd = _ide_to_open_cmd(config["ide"])
     voice = VoiceManager(
+        backend=config.get("tts_backend", "openai"),
         voice=config["voice_name"],
         rate=config["rate"],
+        tts_model=config.get("tts_model", "tts-1"),
+        tts_voice=config.get("tts_voice", "alloy"),
+        tts_speed=config.get("tts_speed", 1.0),
+        tts_instructions=config.get("tts_instructions", ""),
         enabled=config["voice_enabled"],
     )
     coder = Coder(project_root=root, voice=voice, ide_open_cmd=ide_open_cmd)
@@ -956,3 +1006,104 @@ async def get_step_content(step_id: int) -> dict:
         content["global_gotchas"] = global_gotchas
 
     return {"status": "ok", "step_id": step_id, **content}
+
+
+@mcp.tool()
+async def replay_step(step_id: int, silent: bool = False) -> dict:
+    """Replay a cached step without consuming Claude tokens.
+
+    Checks the SQLite cache for previously executed write_step parameters
+    and replays them (code writing + narration). If no cache entry exists,
+    returns a miss status so Claude can fall back to normal write_step.
+
+    Parameters
+    ----------
+    step_id : int
+        The step ID to replay from cache.
+    silent : bool
+        If True, skip all TTS narration (files are still written).
+        Used for batch catch-up when jumping to a later step.
+    """
+    session = _get_session()
+
+    if not session.spec_path:
+        return {"status": "miss", "reason": "no spec loaded"}
+
+    try:
+        file_hash = cache.spec_hash(session.spec_path)
+    except Exception:
+        return {"status": "miss", "reason": "spec file not readable"}
+
+    cached = cache.load_step(session.spec_path, file_hash, step_id)
+    if cached is None:
+        log.info("[CACHE] MISS step %d (no cache entry)", step_id)
+        return {"status": "miss", "step_id": step_id}
+
+    log.info("[CACHE] HIT step %d — replaying from cache", step_id)
+
+    # Replay using write_step logic
+    blocks = cached.get("blocks", [])
+    mode = cached.get("mode", "create")
+    step = next((s for s in session.plan_steps if s.id == step_id), None)
+
+    if step is None:
+        return {"status": "error", "reason": f"Step {step_id} not in plan"}
+
+    if not silent:
+        # Announce step
+        step_md = session.project_root / "ducer_step.md"
+        if step_md.exists():
+            lines = step_md.read_text(encoding="utf-8").splitlines()
+            for i, line in enumerate(lines, 1):
+                if f"] {step_id}." in line:
+                    await session.coder._open_in_ide(step_md, line=i)
+                    break
+        intro = f"ステップ{step_id}。{step.title}。"
+        if step.rationale:
+            intro += step.rationale
+        await session.voice.speak(intro)
+        if step.description:
+            await session.voice.speak(step.description)
+
+    # Execute cached blocks
+    if mode == "edit":
+        if not silent and blocks:
+            edited_file = blocks[0]["file"]
+            await session.voice.speak(f"{edited_file} を更新します。")
+        result_files = await session.coder.edit_blocks(blocks, silent=silent)
+    else:
+        if not silent:
+            session.coder.ensure_files_exist(blocks)
+        result_files = await session.coder.write_blocks(blocks, silent=silent)
+
+    session.record_written_files(step_id, result_files)
+    session.mark_step_completed(step_id)
+    _update_step_md(session, step_id)
+
+    return {
+        "status": "replayed",
+        "step_id": step_id,
+        "files_written": result_files,
+        "buildable": step.buildable,
+        "note": (
+            "IMPORTANT: If buildable=true, Claude Code MUST build the project and verify "
+            "it compiles successfully BEFORE asking the user to confirm. If the build fails, "
+            "Claude Code MUST investigate and fix the error before proceeding. "
+            "If buildable=false, build errors are expected (e.g. referencing types from future steps) "
+            "and can be safely ignored."
+        ),
+    }
+
+
+@mcp.tool()
+async def clear_cache(spec_path: str = "") -> dict:
+    """Clear the step cache.
+
+    Parameters
+    ----------
+    spec_path : str, optional
+        If given, only clear cache entries for this spec file.
+        If empty, clear all cache entries.
+    """
+    count = cache.clear(spec_path or None)
+    return {"status": "cleared", "entries_deleted": count}
