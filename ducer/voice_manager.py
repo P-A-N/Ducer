@@ -112,10 +112,10 @@ class VoiceManager:
         backend: str = "openai",
         voice: str = _DEFAULT_VOICE,
         rate: int = 200,
-        tts_model: str = "gpt-4o-mini-tts",
+        tts_model: str = "tts-1",
         tts_voice: str = "alloy",
         tts_speed: float = 1.0,
-        tts_instructions: str = "Speak in a calm, relaxed tone.",
+        tts_instructions: str = "",
         enabled: bool = True,
     ) -> None:
         self.voice = voice
@@ -221,15 +221,15 @@ class VoiceManager:
         tmp_path = None
         try:
             client = self._get_openai_client()
-            log.info("[voice:openai] Requesting TTS: model=%s, voice=%s, speed=%.2f, len=%d",
-                     self._tts_model, self._tts_voice, self._tts_speed, len(text))
+            log.info("[voice:openai] Requesting TTS: model=%s, voice=%s, speed=%.2f, len=%d\n  INPUT: %s",
+                     self._tts_model, self._tts_voice, self._tts_speed, len(text), text)
             kwargs = {
                 "model": self._tts_model,
                 "voice": self._tts_voice,
                 "speed": self._tts_speed,
                 "input": text,
             }
-            if self._tts_instructions:
+            if self._tts_instructions and self._tts_model not in ("tts-1", "tts-1-hd"):
                 kwargs["instructions"] = self._tts_instructions
             response = await client.audio.speech.create(**kwargs)
 
