@@ -128,13 +128,14 @@ class Session:
         deleted: list[str] = []
 
         if target == 0:
-            # Collect all tracked files
+            # Collect from both written_files and plan_steps to ensure
+            # nothing is missed (written_files may not track all files).
+            all_files: set[str] = set()
             for files in self.written_files.values():
-                deleted.extend(files)
-            # Fallback: if written_files is empty, infer from plan_steps
-            if not deleted:
-                for step in self.plan_steps:
-                    deleted.extend(step.files)
+                all_files.update(files)
+            for step in self.plan_steps:
+                all_files.update(step.files)
+            deleted.extend(all_files)
             self.completed_steps = []
             self.written_files = {}
             self.plan_steps = []
