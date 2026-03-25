@@ -96,28 +96,30 @@ steps:
     files: [GameOfLifeApp.swift]
     buildable: false
     completion_criteria: GameOfLifeApp.swiftが正しく記述されている。ビルドエラーは想定通り。
-    code:
-      GameOfLifeApp.swift: |
-        import SwiftUI
+    blocks:
+      - file: GameOfLifeApp.swift
+        code: |
+          import SwiftUI
 
-        @main
-        struct GameOfLifeApp: App {
-            var body: some Scene {
-                WindowGroup {
-                    MetalGridView()
-                        .ignoresSafeArea()
-                }
-            }
-        }
-    narration:
-      - SwiftUIをインポートします。これがAppleの宣言型UIフレームワークです。
-      - >
-        @mainでアプリのエントリポイントを定義します。
-        WindowGroupの中にMetalGridViewを配置します。ignoresSafeAreaでフルスクリーン表示にします。
-      - MetalGridViewはまだ存在しないため、この時点ではビルドエラーになります。次のステップで作成します。
-    comments:
-      - SwiftUIフレームワークのインポート
-      - アプリのエントリポイント。MetalGridViewをフルスクリーンで表示
+        narration: SwiftUIをインポートします。これがAppleの宣言型UIフレームワークです。
+        comment: SwiftUIフレームワークのインポート
+      - file: GameOfLifeApp.swift
+        code: |
+          @main
+          struct GameOfLifeApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      MetalGridView()
+                          .ignoresSafeArea()
+                  }
+              }
+          }
+        narration: >
+          @mainでアプリのエントリポイントを定義します。
+          WindowGroupの中にMetalGridViewを配置します。ignoresSafeAreaでフルスクリーン表示にします。
+        comment: アプリのエントリポイント。MetalGridViewをフルスクリーンで表示
+      - file: GameOfLifeApp.swift
+        narration: MetalGridViewはまだ存在しないため、この時点ではビルドエラーになります。次のステップで作成します。
 
   # --- Step 2: Metal描画面 (リテラルコード付き) ---
   - id: 2
@@ -130,70 +132,81 @@ steps:
     files: [MetalGridView.swift]
     buildable: true
     completion_criteria: ビルドが通り、紺色の画面が表示される。
-    code:
-      MetalGridView.swift: |
-        import SwiftUI
-        import MetalKit
+    blocks:
+      - file: MetalGridView.swift
+        code: |
+          import SwiftUI
+          import MetalKit
 
-        struct MetalGridView: UIViewRepresentable {
-            func makeCoordinator() -> Coordinator {
-                Coordinator()
-            }
+        narration: SwiftUIとMetalKitをインポートします。MetalKitがGPU描画パイプラインを提供します。
+        comment: "SwiftUI: UI構造 / MetalKit: GPU描画パイプライン"
+      - file: MetalGridView.swift
+        code: |
+          struct MetalGridView: UIViewRepresentable {
+              func makeCoordinator() -> Coordinator {
+                  Coordinator()
+              }
 
-            func makeUIView(context: Context) -> MTKView {
-                let view = MTKView()
-                guard let device = MTLCreateSystemDefaultDevice() else {
-                    fatalError("Metal is not supported on this device")
-                }
-                view.device = device
-                view.clearColor = MTLClearColor(red: 0.05, green: 0.05, blue: 0.2, alpha: 1.0)
-                view.delegate = context.coordinator
-                return view
-            }
+        narration: MetalGridViewはUIViewRepresentableプロトコルに準拠します。これでUIKitのMTKViewをSwiftUIに埋め込めます。
+        comment: |-
+          MetalGridView: UIViewRepresentableでMTKViewをSwiftUIに埋め込む構造体
+          処理フロー: 1. makeCoordinator → Coordinator生成
+          2. makeUIView → MTKView生成+delegate接続
+          3. MTKViewが毎フレームCoordinator.drawを呼出
+          UIViewRepresentableを使う理由: SwiftUIにはMetal描画用のネイティブビューがないため
+      - file: MetalGridView.swift
+        code: |2
+              func makeUIView(context: Context) -> MTKView {
+                  let view = MTKView()
+                  guard let device = MTLCreateSystemDefaultDevice() else {
+                      fatalError("Metal is not supported on this device")
+                  }
+                  view.device = device
+                  view.clearColor = MTLClearColor(red: 0.05, green: 0.05, blue: 0.2, alpha: 1.0)
+                  view.delegate = context.coordinator
+                  return view
+              }
 
-            func updateUIView(_ uiView: MTKView, context: Context) {}
+        narration: makeUIViewでMTKViewを生成し、GPUデバイスを取得、clearColorで紺色を設定します。
+        comment: |-
+          MTKView生成: GPUデバイス取得 → clearColor設定 → delegate接続
+          clearColorはcurrentRenderPassDescriptorに自動で反映される
+          （loadAction: .clearがデフォルト）
+      - file: MetalGridView.swift
+        code: |2
+              func updateUIView(_ uiView: MTKView, context: Context) {}
 
-            class Coordinator: NSObject, MTKViewDelegate {
-                func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+        narration: updateUIViewはSwiftUIの状態変更時に呼ばれるコールバックです。後のステップで使います。
+        comment: SwiftUI状態変更時のコールバック。後のステップでGrid状態の反映に使用
+      - file: MetalGridView.swift
+        code: |2
+              class Coordinator: NSObject, MTKViewDelegate {
+                  func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
-                func draw(in view: MTKView) {
-                    guard let drawable = view.currentDrawable,
-                          let descriptor = view.currentRenderPassDescriptor else { return }
-                    let commandBuffer = view.device!.makeCommandQueue()!.makeCommandBuffer()!
-                    let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor)!
-                    encoder.endEncoding()
-                    commandBuffer.present(drawable)
-                    commandBuffer.commit()
-                }
-            }
-        }
-    narration:
-      - SwiftUIとMetalKitをインポートします。MetalKitがGPU描画パイプラインを提供します。
-      - MetalGridViewはUIViewRepresentableプロトコルに準拠します。これでUIKitのMTKViewをSwiftUIに埋め込めます。
-      - makeUIViewでMTKViewを生成し、GPUデバイスを取得、clearColorで紺色を設定します。
-      - CoordinatorクラスはNSObjectを継承し、MTKViewDelegateに準拠します。drawableSizeWillChangeはリサイズ時のコールバックです。
-      - drawメソッドが毎フレーム呼ばれます。drawableとdescriptorを取得し、コマンドバッファでclearColorだけの最小描画を実行します。
-      - これでアプリを実行すると、紺色一色の画面が表示されるはずです。
-    comments:
-      - "SwiftUI: UI構造 / MetalKit: GPU描画パイプライン"
-      - |-
-        MetalGridView: UIViewRepresentableでMTKViewをSwiftUIに埋め込む構造体
-        処理フロー: 1. makeCoordinator → Coordinator生成
-        2. makeUIView → MTKView生成+delegate接続
-        3. MTKViewが毎フレームCoordinator.drawを呼出
-        UIViewRepresentableを使う理由: SwiftUIにはMetal描画用のネイティブビューがないため
-      - |-
-        MTKView生成: GPUデバイス取得 → clearColor設定 → delegate接続
-        clearColorはcurrentRenderPassDescriptorに自動で反映される
-        （loadAction: .clearがデフォルト）
-      - SwiftUI状態変更時のコールバック。後のステップでGrid状態の反映に使用
-      - |-
-        Coordinator: MTKViewのdelegateとして描画イベントを受け取るクラス
-        NSObject継承はMTKViewDelegateのObjective-C互換性のため必要
-      - |-
-        draw: 毎フレーム呼ばれる描画メソッド
-        drawable+descriptor取得 → コマンドバッファ生成 → エンコーダで描画 → present+commit
-        この時点ではclearColorのみ描画（シェーダー接続はStep 5で実施）
+        narration: CoordinatorクラスはNSObjectを継承し、MTKViewDelegateに準拠します。drawableSizeWillChangeはリサイズ時のコールバックです。
+        comment: |-
+          Coordinator: MTKViewのdelegateとして描画イベントを受け取るクラス
+          NSObject継承はMTKViewDelegateのObjective-C互換性のため必要
+      - file: MetalGridView.swift
+        code: |2
+                  func draw(in view: MTKView) {
+                      guard let drawable = view.currentDrawable,
+                            let descriptor = view.currentRenderPassDescriptor else { return }
+                      let commandBuffer = view.device!.makeCommandQueue()!.makeCommandBuffer()!
+                      let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor)!
+                      encoder.endEncoding()
+                      commandBuffer.present(drawable)
+                      commandBuffer.commit()
+                  }
+              }
+          }
+        narration: drawメソッドが毎フレーム呼ばれます。drawableとdescriptorを取得し、コマンドバッファでclearColorだけの最小描画を実行します。
+        comment: |-
+          draw: 毎フレーム呼ばれる描画メソッド
+          drawable+descriptor取得 → コマンドバッファ生成 → エンコーダで描画 → present+commit
+          この時点ではclearColorのみ描画（シェーダー接続はStep 5で実施）
+      - file: MetalGridView.swift
+        narration: これでアプリを実行すると、紺色一色の画面が表示されるはずです。
     gotchas:
       - problem: "MTKViewDelegateのメソッド名: drawableSizeWillChange であり drawableSizeDidChange ではない"
         cause: Swift protocol naming convention — delegateはリサイズ前に呼ばれる

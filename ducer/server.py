@@ -64,24 +64,23 @@ should be in the user's language (Japanese by default).
   the step order or insert an intermediate verification step. Never let the
   user implement the core and then wait multiple steps to see it work.
 
-## C. Narration & Comments Alignment
-- Since one step = one file, narration count and comments count must both
-  equal the number of blank-line-separated blocks in that file.
-  A "block" is a group of consecutive non-empty lines separated by blank lines.
-  Count carefully before writing narration/comments.
+## C. Block-based Code & Narration
+- write_step takes a ``blocks`` array. Each block bundles code, narration,
+  and comment together as a single unit — no blank-line splitting needed.
+  Create mode block: {file, code, narration?, comment?}
+  Edit mode block:   {file, old, new, narration?, comment?}
+- Narration/code sync is structural: each block's narration describes exactly
+  the code in that block. Blank lines within a block's code are harmless.
 - Coder writes a block first, then plays the corresponding narration so the
   user can read the code while listening to the explanation.
-- If narration or comments count does not match the block count, the last
-  blocks will have no narration/comments — this is a design bug. Always
-  verify the count before calling write_step.
 - Lead with "why", not "what":
   - Good: "We need to measure distance between particles, so we calculate the vector difference."
   - Bad: "We call the subtract function."
 - Use concrete analogies — map abstract concepts to everyday things.
 - Avoid jargon — always add a brief explanation for technical terms.
 - Keep tempo: aim for 2-3 sentences per block.
-- Provide `comments` alongside `narration`. Comments are inserted before each
-  code block as line comments. Unlike narration (conversational, spoken aloud),
+- Each block may have a ``comment``. Comments are inserted before
+  the code block as line comments. Unlike narration (conversational, spoken aloud),
   comments should be concise and code-appropriate — what a developer would
   write to explain intent, not a transcript of the narration.
 
@@ -102,8 +101,8 @@ Handoff is where user creativity shines.
    - One step = one file. Ducer auto-narrates the plan.
    - After narration, ducer asks the user to confirm the plan.
 3. write_step — ducer automatically opens the file in the IDE.
-   - Ducer writes code block-by-block with interleaved narration,
-     so the user can watch in real time.
+   - Pass a ``blocks`` array where each block bundles code, narration,
+     and comment. Ducer writes each block and plays its narration.
    - Ad-hoc fixes (build errors, etc.) also use write_step.
      If step_id is not in the plan, a new step is auto-inserted
      after the last completed step.
@@ -466,10 +465,8 @@ async def revise_plan(from_step: int, steps: list[dict]) -> dict:
 @mcp.tool()
 async def write_step(
     step_id: int,
-    files: dict[str, str] | None = None,
-    edits: list[dict] | None = None,
-    narration: list[str] | None = None,
-    comments: list[str] | None = None,
+    blocks: list[dict] | None = None,
+    mode: str = "create",
     completion_criteria: str = "",
     title: str = "",
     description: str = "",
@@ -478,7 +475,7 @@ async def write_step(
 ) -> dict:
     """Write code for a step with block-by-block narration.
 
-    IMPORTANT: All text parameters (narration, comments, completion_criteria,
+    IMPORTANT: All text parameters (narration, comment, completion_criteria,
     title, description, rationale) MUST be passed as plain text, not unicode
     escape sequences. For example, pass "日本語テキスト" directly, never
     "\\u65e5\\u672c\\u8a9e". Unicode escapes will be read aloud as-is by TTS.
@@ -488,15 +485,16 @@ async def write_step(
     buildable flag. If buildable=True, the code must compile with all
     prior steps. If buildable=False, document why in the narration.
 
-    Supports two modes:
-    - **files mode** (new files): Pass ``files`` dict with complete source code.
-    - **edits mode** (update existing files): Pass ``edits`` list with
-      targeted replacements. Each edit is {file, old, new} where ``old``
-      is the exact string to find and ``new`` is the replacement.
-      Use edits mode for update steps so the user can see what changed.
+    Each block bundles code with its narration and comment, ensuring
+    structural synchronization — no blank-line splitting needed.
 
-    Ducer writes files to disk AND plays narration interleaved with each block.
-    The caller (Claude Code) should open the files in the IDE beforehand.
+    Supports two modes via the ``mode`` parameter:
+    - **create** (new files): Each block has {file, code, narration?, comment?}.
+    - **edit** (update existing files): Each block has
+      {file, old, new, narration?, comment?} where ``old`` is the exact string
+      to find and ``new`` is the replacement.
+
+    Ducer writes code AND plays narration interleaved with each block.
 
     If step_id is not found in the current plan, a new step is automatically
     inserted after the last completed step (for ad-hoc fixes, build errors, etc.).
@@ -506,29 +504,27 @@ async def write_step(
     ----------
     step_id : int
         Step number to execute.
-    files : dict[str, str], optional
-        Mapping of relative file path to complete source code (for new files).
-    edits : list[dict], optional
-        List of {file, old, new} dicts for targeted edits (for updating files).
-        One narration line per edit.
-    narration : list[str]
-        Narration lines. For files mode: count should match blank-line-separated
-        blocks in the source code. Blocks are split at blank lines (lines
-        containing only whitespace). Count carefully: each group of consecutive
-        non-empty lines is one block. Extra narrations beyond the block count
-        will be played after the last block is written.
-        For edits mode: one per edit.
-    comments : list[str], optional
-        Code comments. For files mode: before each block. For edits mode: above new code.
-        Comments should be in Japanese and include:
-        - WHY, not just what (design intent, framework constraints)
-        - Implicit framework behavior (e.g. "currentRenderPassDescriptor has
-          clearColor + loadAction:.clear set by default")
-        - For class/struct definitions: multi-line overview comment covering
-          the class's role, how it connects to other classes, the processing
-          flow (e.g. "1. makeCoordinator creates instance → 2. delegate connects
-          → 3. MTKView calls draw"), and why this design is needed
-        Should be concise and suitable as code comments (not verbatim narration).
+    blocks : list[dict]
+        List of block dicts. Each block contains:
+
+        **create mode:**
+        - ``file`` (str): relative file path
+        - ``code`` (str): source code for this block
+        - ``narration`` (str, optional): text to speak after writing
+        - ``comment`` (str, optional): code comment inserted before the block.
+          Comments should be in Japanese and include:
+          - WHY, not just what (design intent, framework constraints)
+          - Implicit framework behavior
+          - For class/struct definitions: multi-line overview comment
+
+        **edit mode:**
+        - ``file`` (str): relative file path
+        - ``old`` (str): exact string to find
+        - ``new`` (str): replacement string
+        - ``narration`` (str, optional): text to speak after applying edit
+        - ``comment`` (str, optional): code comment inserted above new code
+    mode : str
+        ``"create"`` for new files, ``"edit"`` for updating existing files.
     completion_criteria : str
         How to verify this step is done.
     title : str
@@ -542,16 +538,14 @@ async def write_step(
         Used for batch catch-up when jumping to a later step.
     """
     session = _get_session()
-    narration = narration or []
+    blocks = blocks or []
 
     # Find step info for announcement
     step = next((s for s in session.plan_steps if s.id == step_id), None)
 
     if step is None:
         # Auto-insert adhoc step into the plan
-        step_files = list((files or {}).keys())
-        if edits:
-            step_files = list({e["file"] for e in edits})
+        step_files = list({b["file"] for b in blocks})
         step = PlanStep(
             id=step_id,
             title=title or f"追加ステップ {step_id}",
@@ -579,18 +573,17 @@ async def write_step(
         if step.description:
             await session.voice.speak(step.description)
 
-    if edits:
+    if mode == "edit":
         # Edits mode: apply targeted replacements to existing files
-        if not silent:
-            edited_file = edits[0]["file"] if edits else ""
+        if not silent and blocks:
+            edited_file = blocks[0]["file"]
             await session.voice.speak(f"{edited_file} を更新します。")
-        result_files = await session.coder.edit_files(edits, narration, comments, silent=silent)
+        result_files = await session.coder.edit_blocks(blocks, silent=silent)
     else:
-        # Files mode: write complete new files
-        files = files or {}
+        # Create mode: write complete new files
         if not silent:
-            session.coder.ensure_files_exist(files)
-        result_files = await session.coder.write_files(files, narration, comments, silent=silent)
+            session.coder.ensure_files_exist(blocks)
+        result_files = await session.coder.write_blocks(blocks, silent=silent)
 
     session.record_written_files(step_id, result_files)
 

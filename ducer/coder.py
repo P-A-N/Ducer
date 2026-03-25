@@ -36,13 +36,18 @@ class Coder:
         self.voice = voice
         self.ide_open_cmd = ide_open_cmd
 
-    def ensure_files_exist(self, files: dict[str, str]) -> None:
+    def ensure_files_exist(self, blocks: list[dict]) -> None:
         """Create empty files on disk so the IDE can detect them early.
 
         Called before narration starts, giving the IDE time to recognise
         newly created files via FSEvents before ``xed`` is invoked.
         """
-        for filepath in files:
+        seen: set[str] = set()
+        for block in blocks:
+            filepath = block["file"]
+            if filepath in seen:
+                continue
+            seen.add(filepath)
             abs_path = self.root / filepath
             abs_path.parent.mkdir(parents=True, exist_ok=True)
             if not abs_path.exists():
@@ -51,28 +56,27 @@ class Coder:
             else:
                 log.debug("[FILE] Already exists: %s (%d bytes)", abs_path, abs_path.stat().st_size)
 
-    async def write_files(
+    async def write_blocks(
         self,
-        files: dict[str, str],
-        narration: list[str],
-        comments: list[str] | None = None,
+        blocks: list[dict],
         *,
         silent: bool = False,
     ) -> list[str]:
-        """Write code files in block units, interleaved with narration.
+        """Write code blocks to files with interleaved narration.
+
+        Each block is a dict with keys:
+        - ``file``: relative file path
+        - ``code``: source code for this block
+        - ``narration`` (optional): text to speak after writing
+        - ``comment`` (optional): code comment inserted before the block
+
+        Blocks targeting the same file are appended sequentially.
+        The narration/code pairing is structural — no blank-line splitting.
 
         Parameters
         ----------
-        files:
-            Mapping of relative file path to source code.
-        narration:
-            Narration lines to speak between code blocks.
-            Expected: len(narration) == total blank-line-separated blocks.
-        comments:
-            Code comments to insert before each block. Same count as narration.
-            Each comment is written as a language-appropriate line comment
-            (e.g. ``// comment`` for Swift/Metal, ``# comment`` for Python).
-            If None, no comments are inserted.
+        blocks:
+            List of block dicts.
         silent:
             If True, skip TTS narration and IDE open. Files are still written.
 
@@ -80,100 +84,88 @@ class Coder:
         -------
         List of file paths written.
         """
-        narration_iter = iter(narration)
-        comment_iter = iter(comments or [])
         written_files: list[str] = []
+        current_file: str | None = None
+        abs_path: Path | None = None
 
-        for filepath, code in files.items():
+        for i, block in enumerate(blocks):
+            filepath = block["file"]
+            code = block.get("code", "")
+            narration_line = block.get("narration")
+            comment_line = block.get("comment")
+
             if not code:
-                log.warning("No code provided for %s — skipping", filepath)
+                # ナレーションのみのブロック（まとめ等）
+                if not silent and narration_line:
+                    log.debug("[NARR] >>> narration-only block %d: %s", i + 1, narration_line[:60])
+                    await self.voice.speak(narration_line)
+                    log.debug("[NARR] <<< narration-only block %d done", i + 1)
                 continue
 
-            abs_path = self.root / filepath
-            abs_path.parent.mkdir(parents=True, exist_ok=True)
-            comment_prefix = _comment_prefix_for(filepath)
+            # 新しいファイルの場合、初期化する
+            if filepath != current_file:
+                current_file = filepath
+                abs_path = self.root / filepath
+                abs_path.parent.mkdir(parents=True, exist_ok=True)
 
-            if silent:
-                # Write the entire file at once with comments
-                if comments:
-                    blocks = _split_code_blocks(code)
-                    with abs_path.open("w", encoding="utf-8") as f:
-                        for block in blocks:
-                            comment_line = next(comment_iter, None)
-                            if comment_line:
-                                f.write(_format_comment(comment_line, comment_prefix))
-                            f.write(block)
-                else:
-                    abs_path.write_text(code, encoding="utf-8")
-            else:
-                # ナレーションを先に再生し、その間にXcodeがファイルを認識する猶予を作る
-                log.debug("[NARR] >>> creating %s", filepath)
-                await self.voice.speak(f"{filepath} を作成します。")
-                log.debug("[NARR] <<< creating done")
-
-                # ナレーション後にIDEで開く（ensure_files_existからの十分なラグあり）
-                log.debug("[IDE] >>> xed start: %s", abs_path)
-                await self._open_in_ide(abs_path)
-                log.debug("[IDE] <<< xed done: %s", abs_path.name)
+                if not silent:
+                    log.debug("[NARR] >>> creating %s", filepath)
+                    await self.voice.speak(f"{filepath} を作成します。")
+                    log.debug("[NARR] <<< creating done")
+                    log.debug("[IDE] >>> xed start: %s", abs_path)
+                    await self._open_in_ide(abs_path)
+                    log.debug("[IDE] <<< xed done: %s", abs_path.name)
 
                 # ファイル内容をクリアしてブロック書き込みに備える
                 abs_path.write_text("", encoding="utf-8")
 
-                blocks = _split_code_blocks(code)
-                log.debug("[CODE] Split into %d blocks for %s", len(blocks), filepath)
+                if filepath not in written_files:
+                    written_files.append(filepath)
 
-                for i, block in enumerate(blocks):
-                    narration_line = next(narration_iter, None)
-                    comment_line = next(comment_iter, None)
-                    block_start_line = abs_path.read_text(encoding="utf-8").count("\n") + 1
+            comment_prefix = _comment_prefix_for(filepath)
+            block_start_line = abs_path.read_text(encoding="utf-8").count("\n") + 1
 
-                    log.debug("[CODE] >>> Writing block %d/%d to %s (%d chars)",
-                              i + 1, len(blocks), filepath, len(block))
-                    with abs_path.open("a", encoding="utf-8") as f:
-                        if comment_line:
-                            f.write(_format_comment(comment_line, comment_prefix))
-                        f.write(block)
-                    log.debug("[CODE] <<< Block %d written (file size now: %d)",
-                              i + 1, abs_path.stat().st_size)
+            log.debug("[CODE] >>> Writing block %d/%d to %s (%d chars)",
+                      i + 1, len(blocks), filepath, len(code))
+            with abs_path.open("a", encoding="utf-8") as f:
+                if comment_line:
+                    f.write(_format_comment(comment_line, comment_prefix))
+                f.write(code)
+            log.debug("[CODE] <<< Block %d written (file size now: %d)",
+                      i + 1, abs_path.stat().st_size)
 
-                    await self._open_in_ide(abs_path, line=block_start_line)
+            if not silent:
+                await self._open_in_ide(abs_path, line=block_start_line)
+                if narration_line:
+                    log.debug("[NARR] >>> block %d: %s", i + 1, narration_line[:60])
+                    await self.voice.speak(narration_line)
+                    log.debug("[NARR] <<< block %d done", i + 1)
 
-                    if narration_line:
-                        log.debug("[NARR] >>> block %d: %s", i + 1, narration_line[:60])
-                        await self.voice.speak(narration_line)
-                        log.debug("[NARR] <<< block %d done", i + 1)
-
-                # ブロック数よりナレーションが多い場合、残りを再生する
-                for extra_narration in narration_iter:
-                    if extra_narration:
-                        log.debug("[NARR] >>> extra: %s", extra_narration[:60])
-                        await self.voice.speak(extra_narration)
-                        log.debug("[NARR] <<< extra done")
-
-            log.info("Wrote %s (%d chars)", filepath, len(code))
-            written_files.append(filepath)
+        for filepath in written_files:
+            total_size = (self.root / filepath).stat().st_size
+            log.info("Wrote %s (%d bytes)", filepath, total_size)
 
         return written_files
 
-    async def edit_files(
+    async def edit_blocks(
         self,
-        edits: list[dict],
-        narration: list[str],
-        comments: list[str] | None = None,
+        blocks: list[dict],
         *,
         silent: bool = False,
     ) -> list[str]:
-        """Apply edits to existing files with narration.
+        """Apply edits to existing files with interleaved narration.
+
+        Each block is a dict with keys:
+        - ``file``: relative file path
+        - ``old``: exact string to find
+        - ``new``: replacement string
+        - ``narration`` (optional): text to speak after applying edit
+        - ``comment`` (optional): code comment inserted above the new code
 
         Parameters
         ----------
-        edits:
-            List of dicts with: file, old, new.
-            Each edit replaces ``old`` with ``new`` in the given file.
-        narration:
-            Narration lines to speak. One per edit.
-        comments:
-            Code comments to insert above the new code. One per edit.
+        blocks:
+            List of edit block dicts.
         silent:
             If True, skip TTS narration and IDE open.
 
@@ -181,14 +173,14 @@ class Coder:
         -------
         List of file paths edited.
         """
-        narration_iter = iter(narration)
-        comment_iter = iter(comments or [])
         edited_files: list[str] = []
 
-        for i, edit in enumerate(edits):
-            filepath = edit["file"]
-            old = edit["old"]
-            new = edit["new"]
+        for i, block in enumerate(blocks):
+            filepath = block["file"]
+            old = block["old"]
+            new = block["new"]
+            narration_line = block.get("narration")
+            comment_line = block.get("comment")
             abs_path = self.root / filepath
             comment_prefix = _comment_prefix_for(filepath)
 
@@ -202,7 +194,6 @@ class Coder:
                 continue
 
             # Build replacement with optional comment
-            comment_line = next(comment_iter, None)
             replacement = ""
             if comment_line:
                 replacement += _format_comment(comment_line, comment_prefix)
@@ -213,15 +204,13 @@ class Coder:
 
             new_content = content.replace(old, replacement, 1)
             abs_path.write_text(new_content, encoding="utf-8")
-            log.debug("[EDIT] Applied edit %d/%d to %s", i + 1, len(edits), filepath)
+            log.debug("[EDIT] Applied edit %d/%d to %s", i + 1, len(blocks), filepath)
 
             if filepath not in edited_files:
                 edited_files.append(filepath)
-            if not silent:
-                await self._open_in_ide(abs_path, line=edit_line)
 
             if not silent:
-                narration_line = next(narration_iter, None)
+                await self._open_in_ide(abs_path, line=edit_line)
                 if narration_line:
                     log.debug("[NARR] >>> edit %d: %s", i + 1, narration_line[:60])
                     await self.voice.speak(narration_line)
@@ -323,26 +312,3 @@ def _comment_prefix_for(filepath: str) -> str:
     return "//"
 
 
-def _split_code_blocks(code: str) -> list[str]:
-    """Split source code into logical blocks separated by blank lines.
-
-    Each block includes its trailing blank line so that
-    ``"".join(blocks) == code`` always holds.
-    """
-    import re
-
-    # Split on blank lines, keeping the delimiter as part of the preceding block
-    parts = re.split(r"(?<=\n)(\n)", code)
-
-    blocks: list[str] = []
-    current = ""
-    for part in parts:
-        current += part
-        if part == "\n" and current.strip():
-            blocks.append(current)
-            current = ""
-
-    if current:
-        blocks.append(current)
-
-    return blocks

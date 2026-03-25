@@ -274,6 +274,6 @@ class Session:
             if next_step:
                 content = self.get_step_content(next_step.id)
                 result["next_step_has_code"] = (
-                    content is not None and content.get("code") is not None
+                    content is not None and content.get("blocks") is not None
                 )
         return result

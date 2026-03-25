@@ -143,7 +143,7 @@ VoiceManagerに渡すナレーションは以下の原則に基づく：
 
 | ツール | 説明 |
 |--------|------|
-| `write_step` | コードをブロック単位で書き込み、ナレーションを挟む。プランにないステップIDの場合、アドホックステップとして自動挿入される |
+| `write_step` | blocks配列でコード・ナレーション・コメントを一体で書き込む。各blockが1つの書き込み単位。プランにないステップIDの場合、アドホックステップとして自動挿入される |
 | `execute_handoff` | ユーザーにバトンを渡す。スケルトンコードを書き込み、音声で案内する |
 | `check_user_code` | ユーザーが書いたファイルの内容を読み取って返す |
 
@@ -319,7 +319,7 @@ Claude Codeのスラッシュコマンドとして提供。
 ```
 Claude Code → start_session(project_root, project_name, granularity, ide)
 Claude Code → set_plan(steps)
-Claude Code → write_step(step_id, files, narration) を繰り返す
+Claude Code → write_step(step_id, blocks, mode) を繰り返す
 ```
 
 ---

@@ -57,7 +57,7 @@ allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_ses
 - `.ducer`ファイルをReadで読み、`steps:` 以降を新しいステップ定義で置き換える
 - `project`, `session`, `scaffolding`, `gotchas` セクションはそのまま維持する
 - 各ステップには `id`, `title`, `description`, `rationale`, `purpose`, `owner`, `mode`, `files`, `buildable`, `completion_criteria` を含める
-- `code`, `narration`, `comments` は含めない（再設計後はClaude生成）
+- `blocks`, `code`, `narration`, `comments` は含めない（再設計後はClaude生成）
 
 ## 注意事項
 

@@ -68,12 +68,14 @@ allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__ducer__start_ses
 
 ### コード取得と実行
 1. `next_step_has_code` が `true` の場合:
-   - `get_step_content(step_id)` で.ducerファイルからcode/narration/commentsを取得する
-   - 取得した内容をそのまま `write_step` に渡す（自分で生成しない）
-   - mode が `"edit"` の場合は `edits` パラメータを使う
+   - `get_step_content(step_id)` で.ducerファイルからmode/blocksを取得する
+   - 取得した `blocks` と `mode` をそのまま `write_step` に渡す（自分で生成しない）
 2. `next_step_has_code` が `false` または `has_spec` がない場合:
-   - 通常通りコードを生成するが、gotchasがあれば考慮する
+   - 通常通りコードを生成し、`blocks` 配列を構築してから `write_step` に渡す
+   - gotchasがあれば考慮する
    - description, rationale, completion_criteria を参考にコードを設計する
+   - create mode の各 block: `{file, code, narration?, comment?}`
+   - edit mode の各 block: `{file, old, new, narration?, comment?}`
 
 ## 重要な注意事項
 

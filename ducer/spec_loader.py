@@ -87,36 +87,6 @@ def load_spec(spec_path: str) -> dict:
                 step.get("id", "?"), ", ".join(files),
             )
 
-    # Validate narration/comments count vs code block count
-    for step in steps:
-        code = step.get("code")
-        if not code:
-            continue
-        narration = step.get("narration", [])
-        comments = step.get("comments", [])
-        step_id = step.get("id", "?")
-        for filename, source in code.items():
-            # Count blank-line-separated blocks
-            blocks = 0
-            in_block = False
-            for line in source.split("\n"):
-                if line.strip():
-                    if not in_block:
-                        blocks += 1
-                        in_block = True
-                else:
-                    in_block = False
-            if narration and len(narration) < blocks:
-                log.warning(
-                    "Step %s (%s): narration count (%d) < code blocks (%d)",
-                    step_id, filename, len(narration), blocks,
-                )
-            if comments and len(comments) < blocks:
-                log.warning(
-                    "Step %s (%s): comments count (%d) < code blocks (%d)",
-                    step_id, filename, len(comments), blocks,
-                )
-
     log.info("Loaded spec: %s (%d steps)", project["name"], len(steps))
     return raw
 
@@ -149,7 +119,10 @@ def extract_plan_steps(spec: dict) -> list[PlanStep]:
 
 
 def get_step_content(spec: dict, step_id: int) -> dict | None:
-    """Get code/edits/narration/comments/gotchas for a specific step.
+    """Get blocks and gotchas for a specific step.
+
+    Supports both the new ``blocks`` format and the legacy
+    ``code``/``narration``/``comments`` format (auto-converted).
 
     Parameters
     ----------
@@ -161,20 +134,88 @@ def get_step_content(spec: dict, step_id: int) -> dict | None:
     Returns
     -------
     dict | None
-        Dict with keys: mode, code, edits, narration, comments, gotchas.
+        Dict with keys: mode, blocks, gotchas.
         None if step_id is not found.
     """
     for step in spec["steps"]:
         if step["id"] == step_id:
+            mode = step.get("mode", "create")
+            blocks = step.get("blocks")
+
+            if blocks is None:
+                # Legacy format: convert code/narration/comments → blocks
+                blocks = _convert_legacy_to_blocks(step, mode)
+
             return {
-                "mode": step.get("mode", "create"),
-                "code": step.get("code"),
-                "edits": step.get("edits"),
-                "narration": step.get("narration"),
-                "comments": step.get("comments"),
+                "mode": mode,
+                "blocks": blocks,
                 "gotchas": step.get("gotchas", []),
             }
     return None
+
+
+def _convert_legacy_to_blocks(step: dict, mode: str) -> list[dict] | None:
+    """Convert legacy code/narration/comments format to blocks array.
+
+    Legacy create mode has: code (dict), narration (list), comments (list)
+    Legacy edit mode has: edits (list of {file, old, new}), narration, comments
+    """
+    if mode == "edit":
+        edits = step.get("edits")
+        if not edits:
+            return None
+        narration = step.get("narration", [])
+        comments = step.get("comments", [])
+        blocks = []
+        for i, edit in enumerate(edits):
+            block: dict = {
+                "file": edit["file"],
+                "old": edit["old"],
+                "new": edit["new"],
+            }
+            if i < len(narration):
+                block["narration"] = narration[i]
+            if i < len(comments):
+                block["comment"] = comments[i]
+            blocks.append(block)
+        return blocks
+    else:
+        code = step.get("code")
+        if not code:
+            return None
+        narration = step.get("narration", [])
+        comments = step.get("comments", [])
+        blocks = []
+        narr_idx = 0
+        for filename, source in code.items():
+            # Split by blank lines to match legacy behavior
+            raw_blocks = _split_code_blocks_legacy(source)
+            for raw_block in raw_blocks:
+                block: dict = {"file": filename, "code": raw_block}
+                if narr_idx < len(narration):
+                    block["narration"] = narration[narr_idx]
+                if narr_idx < len(comments):
+                    block["comment"] = comments[narr_idx]
+                narr_idx += 1
+                blocks.append(block)
+        return blocks
+
+
+def _split_code_blocks_legacy(code: str) -> list[str]:
+    """Split source code into blocks at blank lines (legacy compat)."""
+    import re
+
+    parts = re.split(r"(?<=\n)(\n)", code)
+    blocks: list[str] = []
+    current = ""
+    for part in parts:
+        current += part
+        if part == "\n" and current.strip():
+            blocks.append(current)
+            current = ""
+    if current:
+        blocks.append(current)
+    return blocks
 
 
 def get_global_gotchas(spec: dict) -> list[dict]:
