@@ -1,0 +1,346 @@
+spec_version: 1
+
+project:
+  name: Game of Life
+  platform: ios
+  language: swift
+  frameworks: [SwiftUI, Metal]
+  description: >
+    Conway's Game of Lifeを Metal GPU レンダリングと SwiftUI で実装する。
+    グリッド線をシェーダーで描画し、セルの生死をGPUバッファで転送して色分け表示する。
+  core_concept: >
+    Conway's cellular automaton — 隣接セルを数えて誕生・生存・死亡を判定する
+    単純なルールから複雑なパターンが創発する。
+
+session:
+  ide: Xcode
+  project_path: ../../GameOfLifeSwift/
+  granularity: 3
+  voice_name: Kyoko
+  rate: 200
+  voice_enabled: true
+
+scaffolding:
+  directories:
+    - Shaders
+    - Renderer
+    - Models
+  cleanup:
+    - ContentView.swift
+
+# プロジェクト全体に適用されるgotchas
+gotchas:
+  - problem: Metal structのCPU/GPUメモリレイアウト不一致
+    cause: >
+      GPU側はfloat2が8バイト、floatが4バイトだがアライメントルールが異なる。
+      CPU側のSwift structとMetal shaderのstructが同じフィールドでもsizeofが異なることがある。
+    prevention: >
+      Swift側でSIMD2<Float>を使い、MemoryLayout<T>.strideでバッファサイズを指定する。
+      sizeofではなくstrideを使うことでパディングを含む正確なサイズが得られる。
+    scope: Metal shader + Swift struct 全般
+
+  - problem: グリッドセルが正方形にならない
+    cause: >
+      画面のアスペクト比が1:1でないため、gridSizeをそのままUV座標に掛けると
+      セルが縦長または横長になる。
+    prevention: >
+      頂点シェーダーでviewportSizeからアスペクト比を計算し、
+      短辺に合わせてgridScaleを補正する。aspect > 1ならgridScale.x *= aspect。
+    scope: グリッド描画シェーダー全般
+
+  - problem: アスペクト比補正でグリッドデータ範囲外が発生する
+    cause: >
+      アスペクト比補正によりgridSize以上のセルが画面に表示されるが、
+      セルデータはgridSize分しかないため、データ範囲外の領域が片側に偏って表示される。
+    prevention: >
+      フラグメントシェーダーでセル座標計算時にオフセットを適用してグリッドをセンタリングする。
+      offset = (viewportSize - gridSize * cellSize) * 0.5。
+      範囲外のセルは背景色で描画する。
+    scope: セル状態の色分けシェーダー
+
+  - problem: グリッド線の太さが不均一（濃い線と薄い線が混在）
+    cause: >
+      UV空間でlineWidthを比率指定すると、セルサイズがピクセル境界に揃わず
+      サブピクセルレンダリングで一部の線が薄く見える。
+    prevention: >
+      フラグメントシェーダーでin.position.xy（ピクセル座標）を使って直接計算する。
+      セルサイズをround()で整数ピクセルにスナップし、fmod+minで最寄りグリッド線への
+      距離を求める。lineWidthはピクセル単位で指定する（例: 1.0）。
+    scope: グリッド描画フラグメントシェーダー
+
+  - problem: MTKViewDelegateのメソッド名は drawableSizeWillChange であり drawableSizeDidChange ではない
+    cause: >
+      Appleの命名規則ではリサイズ前にdelegateが呼ばれるため Will が正しい。
+      Did と間違えるとプロトコル準拠エラーでビルドが通らない。
+    prevention: "正確なシグネチャ: func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize)"
+    scope: MTKViewDelegate実装全般
+
+  - problem: GridRendererのviewportSizeがprivateでタップ座標変換から参照できない
+    cause: >
+      タップ座標→グリッド座標変換にはviewportSizeとcellSizeの計算が必要だが、
+      GridRendererのviewportSizeがprivateだとCoordinatorから読めない。
+    prevention: >
+      viewportSizeのアクセスレベルをprivate(set)にする。
+      外部からの読み取りは許可し、書き込みはupdateViewportSize経由のみにする。
+    scope: タップ操作でのグリッド座標変換
+
+steps:
+  # --- Step 1: アプリエントリポイント ---
+  - id: 1
+    title: GameOfLifeApp.swift — アプリエントリポイント
+    description: SwiftUIアプリの起動地点。WindowGroupでMetalGridViewを直接表示する最小構成。
+    rationale: 全てのビューの土台。MetalGridViewはStep 2で作成するためビルドは通らない。
+    purpose: scaffold
+    owner: ai
+    mode: create
+    files: [GameOfLifeApp.swift]
+    buildable: false
+    completion_criteria: GameOfLifeApp.swiftが正しく記述されている。ビルドエラーは想定通り。
+    blocks:
+      - file: GameOfLifeApp.swift
+        code: |
+          import SwiftUI
+
+        narration: SwiftUIをインポートします。これがAppleの宣言型UIフレームワークです。
+        comment: SwiftUIフレームワークのインポート
+      - file: GameOfLifeApp.swift
+        code: |
+          @main
+          struct GameOfLifeApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      MetalGridView()
+                          .ignoresSafeArea()
+                  }
+              }
+          }
+        narration: >
+          @mainでアプリのエントリポイントを定義します。
+          WindowGroupの中にMetalGridViewを配置します。ignoresSafeAreaでフルスクリーン表示にします。
+        comment: アプリのエントリポイント。MetalGridViewをフルスクリーンで表示
+      - file: GameOfLifeApp.swift
+        narration: MetalGridViewはまだ存在しないため、この時点ではビルドエラーになります。次のステップで作成します。
+
+  # --- Step 2: Metal描画面 (リテラルコード付き) ---
+  - id: 2
+    title: MetalGridView.swift — Metal描画面をSwiftUIに埋め込む
+    description: UIViewRepresentableでMTKViewをSwiftUIに統合。clearColorで紺色画面を表示。
+    rationale: Step 1と合わせてビルド可能になり、最初の視覚的フィードバック（紺色画面）が得られる。
+    purpose: scaffold
+    owner: ai
+    mode: create
+    files: [MetalGridView.swift]
+    buildable: true
+    completion_criteria: ビルドが通り、紺色の画面が表示される。
+    blocks:
+      - file: MetalGridView.swift
+        code: |
+          import SwiftUI
+          import MetalKit
+
+        narration: SwiftUIとMetalKitをインポートします。MetalKitがGPU描画パイプラインを提供します。
+        comment: "SwiftUI: UI構造 / MetalKit: GPU描画パイプライン"
+      - file: MetalGridView.swift
+        code: |
+          struct MetalGridView: UIViewRepresentable {
+              func makeCoordinator() -> Coordinator {
+                  Coordinator()
+              }
+
+        narration: MetalGridViewはUIViewRepresentableプロトコルに準拠します。これでUIKitのMTKViewをSwiftUIに埋め込めます。
+        comment: |-
+          MetalGridView: UIViewRepresentableでMTKViewをSwiftUIに埋め込む構造体
+          処理フロー: 1. makeCoordinator → Coordinator生成
+          2. makeUIView → MTKView生成+delegate接続
+          3. MTKViewが毎フレームCoordinator.drawを呼出
+          UIViewRepresentableを使う理由: SwiftUIにはMetal描画用のネイティブビューがないため
+      - file: MetalGridView.swift
+        code: |2
+              func makeUIView(context: Context) -> MTKView {
+                  let view = MTKView()
+                  guard let device = MTLCreateSystemDefaultDevice() else {
+                      fatalError("Metal is not supported on this device")
+                  }
+                  view.device = device
+                  view.clearColor = MTLClearColor(red: 0.05, green: 0.05, blue: 0.2, alpha: 1.0)
+                  view.delegate = context.coordinator
+                  return view
+              }
+
+        narration: makeUIViewでMTKViewを生成し、GPUデバイスを取得、clearColorで紺色を設定します。
+        comment: |-
+          MTKView生成: GPUデバイス取得 → clearColor設定 → delegate接続
+          clearColorはcurrentRenderPassDescriptorに自動で反映される
+          （loadAction: .clearがデフォルト）
+      - file: MetalGridView.swift
+        code: |2
+              func updateUIView(_ uiView: MTKView, context: Context) {}
+
+        narration: updateUIViewはSwiftUIの状態変更時に呼ばれるコールバックです。後のステップで使います。
+        comment: SwiftUI状態変更時のコールバック。後のステップでGrid状態の反映に使用
+      - file: MetalGridView.swift
+        code: |2
+              class Coordinator: NSObject, MTKViewDelegate {
+                  func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+        narration: CoordinatorクラスはNSObjectを継承し、MTKViewDelegateに準拠します。drawableSizeWillChangeはリサイズ時のコールバックです。
+        comment: |-
+          Coordinator: MTKViewのdelegateとして描画イベントを受け取るクラス
+          NSObject継承はMTKViewDelegateのObjective-C互換性のため必要
+      - file: MetalGridView.swift
+        code: |2
+                  func draw(in view: MTKView) {
+                      guard let drawable = view.currentDrawable,
+                            let descriptor = view.currentRenderPassDescriptor else { return }
+                      let commandBuffer = view.device!.makeCommandQueue()!.makeCommandBuffer()!
+                      let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor)!
+                      encoder.endEncoding()
+                      commandBuffer.present(drawable)
+                      commandBuffer.commit()
+                  }
+              }
+          }
+        narration: drawメソッドが毎フレーム呼ばれます。drawableとdescriptorを取得し、コマンドバッファでclearColorだけの最小描画を実行します。
+        comment: |-
+          draw: 毎フレーム呼ばれる描画メソッド
+          drawable+descriptor取得 → コマンドバッファ生成 → エンコーダで描画 → present+commit
+          この時点ではclearColorのみ描画（シェーダー接続はStep 5で実施）
+      - file: MetalGridView.swift
+        narration: これでアプリを実行すると、紺色一色の画面が表示されるはずです。
+    gotchas:
+      - problem: "MTKViewDelegateのメソッド名: drawableSizeWillChange であり drawableSizeDidChange ではない"
+        cause: Swift protocol naming convention — delegateはリサイズ前に呼ばれる
+        prevention: "正確なシグネチャ func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) を使う"
+        affects: Coordinator class の MTKViewDelegate conformance
+
+  # --- Step 3: Metalシェーダー ---
+  - id: 3
+    title: GridShaders.metal — グリッド線描画ロジックを定義
+    description: 頂点シェーダーで6頂点のフルスクリーン矩形を定義し、フラグメントシェーダーにグリッド線描画ロジックを準備する。接続はStep 5で行う。
+    rationale: Metalシェーダーファイルの追加はSwiftビルドに影響しない。GPUプログラミングの基礎を確立する。
+    purpose: scaffold
+    owner: ai
+    mode: create
+    files: [Shaders/GridShaders.metal]
+    buildable: true
+    completion_criteria: ビルドが通る。画面はまだ変わらない（シェーダー未接続）。
+    gotchas:
+      - problem: 配列インデックスの範囲外アクセス
+        cause: 6頂点の配列にインデックス6でアクセスしようとするバグ。0始まりなので有効範囲は0-5。
+        prevention: positions[6]とuvs[6]の配列サイズを確認し、vertexIDが0-5の範囲であることを前提にコードを書く。
+        affects: gridVertexShader内のpositions/uvs配列アクセス
+
+  # --- Step 4: Metalパイプライン ---
+  - id: 4
+    title: GridRenderer.swift — Metalパイプラインを準備
+    description: MTLDeviceからパイプラインステートを構築し、Uniformsを両シェーダーに渡すRendererクラスを定義する。接続はStep 5で行う。
+    rationale: シェーダーとMTKViewを繋ぐ橋渡し役。このステップ単体ではまだ画面に変化なし。
+    purpose: scaffold
+    owner: ai
+    mode: create
+    files: [Renderer/GridRenderer.swift]
+    buildable: true
+    completion_criteria: ビルドが通る。画面はまだ変わらない（Renderer未接続）。
+    gotchas:
+      - problem: "Metal uniform buffer size mismatch: CPU側とGPU側のstruct sizeが異なる"
+        cause: >
+          Swift structのMemoryLayout.sizeとMetal shader structのsizeofが異なることがある。
+          Swiftではnatural alignment、MetalではMetal Shading Language仕様のアライメント。
+        prevention: >
+          setVertexBytes/setFragmentBytesのlengthにはMemoryLayout<GridUniforms>.strideを使う（sizeではなくstride）。
+          Swift側のGridUniforms structではSIMD2<Float>を使ってMetal float2と一致させる。
+        affects: GridRendererのdraw()メソッド内のsetVertexBytes/setFragmentBytes呼び出し
+
+  # --- Step 5: Renderer接続 → グリッド線表示 ---
+  - id: 5
+    title: MetalGridView.swift更新 — Rendererを接続しグリッド線を表示
+    description: CoordinatorにGridRendererプロパティを追加し、drawメソッドからGridRenderer.drawを呼び出す。
+    rationale: シェーダー描画パイプラインが接続され、画面にグリッド線が表示される最初のビジュアルマイルストーン。
+    purpose: scaffold
+    owner: ai
+    mode: edit
+    files: [MetalGridView.swift]
+    buildable: true
+    completion_criteria: ビルドが通り、グリッド線が表示される。
+
+  # --- Step 6: ゲームロジック ---
+  - id: 6
+    title: Grid.swift — Conwayゲームロジックを定義
+    description: Gridクラスで二次元Bool配列を管理。ConwayのルールによるnextGeneration()、ランダム初期化、セルトグル機能を実装する。
+    rationale: Game of Lifeの心臓部。描画とは独立したデータモデルなので単体でビルド可能。
+    purpose: core
+    owner: ai
+    mode: create
+    files: [Models/Grid.swift]
+    buildable: true
+    completion_criteria: ビルドが通る。画面はまだ変わらない（Grid未接続）。
+
+  # --- Step 7: シェーダー更新（セル色分け） ---
+  - id: 7
+    title: GridShaders.metal更新 — セル色分けロジックを追加
+    description: フラグメントシェーダーにbuffer(1)でセル状態配列を受け取るロジックを追加する。生存セルは緑、死亡セルは暗い色で表示する準備。
+    rationale: GPU側の色分け準備を整える。シェーダー単体でビルド可能。バッファ接続はStep 8で行う。
+    purpose: core
+    owner: ai
+    mode: edit
+    files: [Shaders/GridShaders.metal]
+    buildable: true
+    completion_criteria: ビルドが通る。画面はまだ変わらない（バッファ未接続）。
+
+  # --- Step 8: Grid接続＋色分け＋自動シミュレーション ---
+  - id: 8
+    title: GridRenderer.swift更新 — Grid接続＋セル色分け＋自動シミュレーション
+    description: GridクラスをRendererに統合し、セル状態をMTLBufferでシェーダーに転送。Timerで定期的にnextGeneration()を呼びセルを自動進化させる。
+    rationale: コア実装直後に動作確認。セルが自動的に進化する様子が即座に見える。Core-First Verification。
+    purpose: verify
+    owner: ai
+    mode: edit
+    files: [Renderer/GridRenderer.swift]
+    buildable: true
+    completion_criteria: ビルドが通り、セルが色分けされ自動的に進化する様子が表示される。
+    gotchas:
+      - problem: グリッドサイズ固定だと画面の一部しかセルが表示されない
+        cause: >
+          アスペクト比補正でセルを正方形にすると、固定gridSize(例:32x32)では
+          画面全体をカバーできず、データのない領域が生じる。
+        prevention: >
+          viewportSizeとcellSizeからグリッドサイズを動的に計算する。
+          updateViewportSizeでceil(viewportSize / cellSize)で必要なセル数を算出し、
+          バッファをそのサイズで再生成する。
+        affects: GridRenderer.updateViewportSize、draw内のuniforms.gridSize
+
+  # --- Step 9: タップ操作 ---
+  - id: 9
+    title: MetalGridView.swift更新 — タップでセル切り替え
+    description: UITapGestureRecognizerを追加し、タップ座標からグリッド座標に変換してセルのON/OFFを切り替える。
+    rationale: インタラクティブ性の導入。ユーザーが盤面を編集できる。
+    purpose: extend
+    owner: ai
+    mode: edit
+    files: [MetalGridView.swift]
+    buildable: true
+    completion_criteria: ビルドが通り、タップでセルが反転する。
+
+  # --- Step 10: コントロールUI ---
+  - id: 10
+    title: SimulationControlView.swift — 再生・停止・リセットUI
+    description: 再生/停止ボタン、速度スライダー、リセットボタンをSwiftUIで実装する。
+    rationale: シミュレーションに停止・速度調整・リセット機能を追加。
+    purpose: extend
+    owner: ai
+    mode: create
+    files: [SimulationControlView.swift]
+    buildable: true
+    completion_criteria: ビルドが通り、再生/停止/リセットが動作する。
+
+  # --- Step 11: レイアウト統合 ---
+  - id: 11
+    title: GameOfLifeApp.swift更新 — レイアウト統合
+    description: MetalGridViewとSimulationControlViewをVStackで統合し、最終レイアウトを完成させる。
+    rationale: 全コンポーネントを統合して完成。
+    purpose: extend
+    owner: ai
+    mode: edit
+    files: [GameOfLifeApp.swift]
+    buildable: true
+    completion_criteria: ビルドが通り、グリッド表示とコントロールUIが統合されている。

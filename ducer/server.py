@@ -363,6 +363,11 @@ async def start_session(
     project_root: str,
     project_name: str,
     granularity: int = 3,
+    tts_backend: str = "openai",
+    tts_model: str = "gpt-4o-mini-tts",
+    tts_voice: str = "alloy",
+    tts_speed: float = 1.0,
+    tts_instructions: str = "Speak in a calm, relaxed tone.",
     voice_name: str = "Kyoko",
     rate: int = 200,
     voice_enabled: bool = True,
@@ -378,10 +383,18 @@ async def start_session(
         Display name for the project.
     granularity : int
         Explanation granularity (1=coarse, 5=fine). Default: 3.
+    tts_backend : str
+        TTS backend: "openai" (default) or "say". OpenAI requires OPENAI_API_KEY.
+    tts_model : str
+        OpenAI TTS model: "tts-1" or "tts-1-hd". Default: "tts-1".
+    tts_voice : str
+        OpenAI voice: alloy, echo, fable, onyx, nova, shimmer. Default: "nova".
+    tts_speed : float
+        OpenAI TTS speed (0.25-4.0). Default: 0.9.
     voice_name : str
-        macOS voice name. Default: Kyoko.
+        macOS voice name for say backend. Default: Kyoko.
     rate : int
-        Speech rate in WPM. Default: 200.
+        Speech rate in WPM for say backend. Default: 200.
     voice_enabled : bool
         Set False to disable TTS. Default: True.
     ide : str
@@ -393,7 +406,16 @@ async def start_session(
     root.mkdir(parents=True, exist_ok=True)
 
     ide_open_cmd = _ide_to_open_cmd(ide)
-    voice = VoiceManager(voice=voice_name, rate=rate, enabled=voice_enabled)
+    voice = VoiceManager(
+        backend=tts_backend,
+        voice=voice_name,
+        rate=rate,
+        tts_model=tts_model,
+        tts_voice=tts_voice,
+        tts_speed=tts_speed,
+        tts_instructions=tts_instructions,
+        enabled=voice_enabled,
+    )
     coder = Coder(project_root=root, voice=voice, ide_open_cmd=ide_open_cmd)
 
     # Create ducer_step.md early so Xcode detects it before xed is called
@@ -856,8 +878,13 @@ async def load_project(
 
     ide_open_cmd = _ide_to_open_cmd(config["ide"])
     voice = VoiceManager(
+        backend=config.get("tts_backend", "openai"),
         voice=config["voice_name"],
         rate=config["rate"],
+        tts_model=config.get("tts_model", "gpt-4o-mini-tts"),
+        tts_voice=config.get("tts_voice", "alloy"),
+        tts_speed=config.get("tts_speed", 1.0),
+        tts_instructions=config.get("tts_instructions", "Speak in a calm, relaxed tone."),
         enabled=config["voice_enabled"],
     )
     coder = Coder(project_root=root, voice=voice, ide_open_cmd=ide_open_cmd)
