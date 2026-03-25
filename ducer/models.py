@@ -19,3 +19,4 @@ class PlanStep:
     completion_criteria: str = ""
     message: str = ""
     buildable: bool = True
+    purpose: str = ""  # scaffold, core, verify, extend

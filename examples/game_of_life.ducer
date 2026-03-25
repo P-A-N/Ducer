@@ -8,6 +8,9 @@ project:
   description: >
     Conway's Game of Lifeを Metal GPU レンダリングと SwiftUI で実装する。
     グリッド線をシェーダーで描画し、セルの生死をGPUバッファで転送して色分け表示する。
+  core_concept: >
+    Conway's cellular automaton — 隣接セルを数えて誕生・生存・死亡を判定する
+    単純なルールから複雑なパターンが創発する。
 
 session:
   ide: Xcode
@@ -81,31 +84,13 @@ gotchas:
       外部からの読み取りは許可し、書き込みはupdateViewportSize経由のみにする。
     scope: タップ操作でのグリッド座標変換
 
-user_owned:
-  - file: Models/GameLogic.swift
-    description: >
-      Game of Lifeのコアアルゴリズム。nextGeneration関数で各セルの周囲8マスを数え、
-      Conwayのルールに従って次世代を計算する。
-    skeleton: |
-      import Foundation
-
-      func nextGeneration(grid: [[Bool]]) -> [[Bool]] {
-          // ここを実装してください
-          // 各セルについて、周囲8マスの生きたセルを数え、
-          // ルールに従って次の世代を計算します
-          //
-          // Conway's Rules:
-          // 1. 生きたセル: 隣接する生きたセルが2つか3つなら生存、それ以外は死亡
-          // 2. 死んだセル: 隣接する生きたセルがちょうど3つなら誕生
-          return grid
-      }
-
 steps:
   # --- Step 1: アプリエントリポイント ---
   - id: 1
     title: GameOfLifeApp.swift — アプリエントリポイント
     description: SwiftUIアプリの起動地点。WindowGroupでMetalGridViewを直接表示する最小構成。
     rationale: 全てのビューの土台。MetalGridViewはStep 2で作成するためビルドは通らない。
+    purpose: scaffold
     owner: ai
     mode: create
     files: [GameOfLifeApp.swift]
@@ -139,6 +124,7 @@ steps:
     title: MetalGridView.swift — Metal描画面をSwiftUIに埋め込む
     description: UIViewRepresentableでMTKViewをSwiftUIに統合。clearColorで紺色画面を表示。
     rationale: Step 1と合わせてビルド可能になり、最初の視覚的フィードバック（紺色画面）が得られる。
+    purpose: scaffold
     owner: ai
     mode: create
     files: [MetalGridView.swift]
@@ -221,6 +207,7 @@ steps:
       頂点シェーダーで6頂点のフルスクリーン矩形を生成し、
       フラグメントシェーダーでfract()を使ってグリッド線を描画する。
     rationale: Metalシェーダーファイルの追加はSwiftビルドに影響しない。GPUプログラミングの基礎を確立する。
+    purpose: scaffold
     owner: ai
     mode: create
     files: [Shaders/GridShaders.metal]
@@ -262,6 +249,7 @@ steps:
       MTLDeviceからパイプラインステートを構築し、Uniformsを両シェーダーに渡して
       フルスクリーン矩形を描画するRendererクラス。
     rationale: シェーダーとMTKViewを繋ぐ橋渡し役。このステップ単体ではまだ画面に変化なし。
+    purpose: scaffold
     owner: ai
     mode: create
     files: [Renderer/GridRenderer.swift]
@@ -284,6 +272,7 @@ steps:
       CoordinatorにGridRendererプロパティを追加し、drawメソッドからGridRenderer.drawを呼び出す。
       makeUIView内でdevice取得後にRendererを初期化。
     rationale: シェーダー描画パイプラインが接続され、画面にグリッド線が表示される最初のビジュアルマイルストーン。
+    purpose: scaffold
     owner: ai
     mode: edit
     files: [MetalGridView.swift]
@@ -297,6 +286,7 @@ steps:
       フラグメントシェーダーにbuffer(1)でセル状態配列を渡し、
       セルが生きていれば緑、死んでいれば暗い色で描画する。
     rationale: ゲームロジックより先にGPU側の色分け準備を整える。シェーダー単体でビルド可能。
+    purpose: scaffold
     owner: ai
     mode: edit
     files: [Shaders/GridShaders.metal]
@@ -310,6 +300,7 @@ steps:
       ランダムなFloat配列をMTLBufferに書き込み、シェーダーのbuffer(1)にバインドする。
       画面全体を埋めるようにグリッドサイズを動的に計算し、ランダムなセルが色分け表示される。
     rationale: Gridクラスなしでもランダムデータで色分け表示を確認できる。GPU描画パイプラインの検証。
+    purpose: scaffold
     owner: ai
     mode: edit
     files: [Renderer/GridRenderer.swift]
@@ -334,6 +325,7 @@ steps:
       Gridクラスで二次元Bool配列を管理。ConwayのルールによるnextGeneration()、
       ランダム初期化、セルトグル機能を実装。
     rationale: Game of Lifeの心臓部。描画とは独立したデータモデルなので単体でビルド可能。
+    purpose: core
     owner: ai
     mode: create
     files: [Models/Grid.swift]
@@ -347,6 +339,7 @@ steps:
       ランダムFloat配列をGridクラスに置き換え、Timerで定期的にnextGeneration()を呼び出して
       セルを自動進化させる。ゲームロジックの動作を即座に視覚確認できる。
     rationale: ゲームロジック実装直後に動作確認。セルが自動的に進化する様子が見える。
+    purpose: verify
     owner: ai
     mode: edit
     files: [Renderer/GridRenderer.swift]
@@ -358,6 +351,7 @@ steps:
     title: MetalGridView.swift更新 — タップでセル切り替え
     description: UITapGestureRecognizerを追加し、タップ座標からグリッド座標に変換してセルのON/OFFを切り替える。
     rationale: インタラクティブ性の導入。ユーザーが盤面を編集できる。
+    purpose: extend
     owner: ai
     mode: edit
     files: [MetalGridView.swift]
@@ -369,6 +363,7 @@ steps:
     title: SimulationControlView.swift — 再生・停止・リセットUI
     description: 再生/停止ボタン、速度スライダー、リセットボタンをSwiftUIで実装。GameOfLifeApp.swiftのレイアウトも更新。
     rationale: 既に自動実行されているシミュレーションに停止・速度調整・リセット機能を追加して完成。
+    purpose: extend
     owner: ai
     mode: create
     files: [SimulationControlView.swift, GameOfLifeApp.swift]

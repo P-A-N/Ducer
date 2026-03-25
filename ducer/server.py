@@ -54,6 +54,15 @@ should be in the user's language (Japanese by default).
 - One step = one file. Never include multiple files in a single step.
   This prevents narration/code-block misalignment.
 - Hand off user-owned sections only when surrounding context is understood.
+- **Core-First Verification**: The project's core concept (its most important
+  algorithm or idea) must be verifiable within 1 step of its implementation.
+  Design steps in three phases:
+  1. Scaffold — minimum infrastructure to display the core's output
+  2. Core + Verify — implement the core, then immediately show it working
+  3. Extend — add features incrementally, each verifiable on its own
+  If the core cannot be verified immediately after implementation, restructure
+  the step order or insert an intermediate verification step. Never let the
+  user implement the core and then wait multiple steps to see it work.
 
 ## C. Narration & Comments Alignment
 - Since one step = one file, narration count and comments count must both
@@ -112,17 +121,26 @@ Handoff is where user creativity shines.
 
 ## G. Example: Game of Life (SwiftUI + Metal)
 
-Step structure example (passed to set_plan):
-- Prioritize early screen output — get a colored rectangle on screen with minimal code.
-1. GameOfLifeApp.swift — entry point (ai)
-2. GridShaders.metal — solid-color shader (ai)
-3. GridRenderer.swift — minimal Metal rendering (ai)
-4. MetalGridView.swift — SwiftUI integration, display on screen (ai)
-5. Cell.swift — data model (ai)
-6. Grid.swift — grid structure + game logic (ai)
-7. Shader update — color cells based on alive/dead state (ai)
-8. Tap interaction (ai or handoff)
-9. Simulation controls (ai)
+Step structure example showing Core-First Verification:
+- Phase 1 (Scaffold): Build rendering pipeline + cell coloring before game logic
+- Phase 2 (Core + Verify): Implement game logic, then immediately show cells evolving
+- Phase 3 (Extend): Add interaction and UI controls
+
+1. GameOfLifeApp.swift — entry point [scaffold]
+2. MetalGridView.swift — SwiftUI + Metal integration [scaffold]
+3. GridShaders.metal — grid line shader [scaffold]
+4. GridRenderer.swift — Metal pipeline [scaffold]
+5. MetalGridView.swift update — connect renderer, grid visible [scaffold]
+6. GridShaders.metal update — cell coloring shader [scaffold]
+7. GridRenderer.swift update — random buffer, colored cells visible [scaffold]
+8. Grid.swift — Conway's game logic (core concept) [core]
+9. GridRenderer.swift update — connect Grid + auto-timer, cells evolve [verify]
+10. MetalGridView.swift update — tap to toggle cells [extend]
+11. SimulationControlView.swift — play/pause/reset UI [extend]
+
+Note: Steps 6-7 (cell coloring) come BEFORE step 8 (game logic) so that
+when the core is implemented, the rendering pipeline is already capable of
+showing cells. Step 9 immediately verifies the core by auto-running it.
 
 ## H. Rollback (goto_step)
 - goto_step(0) resets the entire session. Re-create the plan with set_plan.
@@ -210,6 +228,65 @@ def _ide_to_open_cmd(ide: str) -> list[str] | None:
         return ["cursor"]
     # Generic fallback: try open -a <ide>
     return ["open", "-a", ide]
+
+
+_PHASE_HEADERS = {
+    "scaffold": "## Phase 1: scaffold（コアを表示するための土台）",
+    "core": "## Phase 2: core → verify（コア実装＋即時確認）",
+    "verify": "",  # same phase as core
+    "extend": "## Phase 3: extend（機能拡張）",
+}
+
+
+def _phase_header_for(step: "PlanStep", prev_purpose: str) -> str:
+    """Return a phase header string if the purpose changes, or empty string."""
+    purpose = step.purpose or ""
+    if not purpose or purpose == prev_purpose:
+        return ""
+    # verify is part of the core phase
+    if purpose == "verify" and prev_purpose == "core":
+        return ""
+    header = _PHASE_HEADERS.get(purpose, "")
+    return f"\n{header}\n" if header else ""
+
+
+async def _write_step_md(
+    step_md: Path,
+    project_name: str,
+    steps: list,
+    coder,
+    voice,
+    *,
+    completed_steps: list[int] | None = None,
+    silent: bool = False,
+) -> None:
+    """Write step.md with phase headers, scroll tracking, and narration."""
+    step_md.write_text(
+        f"# {project_name} 実装ステップ\n\n",
+        encoding="utf-8",
+    )
+    if not silent:
+        await coder._open_in_ide(step_md)
+    prev_purpose = ""
+    for step in steps:
+        header = _phase_header_for(step, prev_purpose)
+        line_num = step_md.read_text(encoding="utf-8").count("\n") + 1
+        mark = " "
+        if completed_steps and step.id in completed_steps:
+            mark = "x"
+        with step_md.open("a", encoding="utf-8") as f:
+            if header:
+                f.write(header)
+            f.write(f"- [{mark}] Step {step.id}: {step.title} — {step.description}\n")
+        if step.purpose:
+            prev_purpose = step.purpose
+        if not silent:
+            await coder._open_in_ide(step_md, line=line_num)
+            await voice.speak(
+                f"ステップ{step.id}、{step.title}。{step.description}"
+            )
+    if not silent:
+        await voice.speak("このステップで良いですか？")
 
 
 def _update_step_md(session: Session, step_id: int) -> None:
@@ -340,6 +417,11 @@ async def set_plan(steps: list[dict]) -> dict:
     - Each step's completion_criteria must be verifiable and consistent
       with the step's actual state (e.g. don't say "builds successfully"
       if buildable=False)
+    - Core-First Verification: Identify the project's core concept and ensure
+      it is verifiable within 1 step of implementation. Structure the plan as:
+      scaffold (minimum infra to display core) → core → verify → extend.
+      Never let the user wait multiple steps between implementing the core
+      and seeing it work.
 
     Parameters
     ----------
@@ -352,28 +434,13 @@ async def set_plan(steps: list[dict]) -> dict:
     plan_steps = [PlanStep(**s) for s in steps]
     session.set_plan(plan_steps)
 
-    # step.mdにヘッダーを書き込み、ナレーション後にIDEで開く
     step_md = session.project_root / "step.md"
-    step_md.write_text(
-        f"# {session.project_name} 実装ステップ\n\n",
-        encoding="utf-8",
-    )
-
     await session.voice.speak(
         f"実装プランを説明します。全部で{len(plan_steps)}ステップあります。"
     )
-
-    # ナレーション後にIDEで開く（ナレーション中にXcodeがファイルを認識する猶予）
-    await session.coder._open_in_ide(step_md)
-    for step in plan_steps:
-        # Append step to step.md
-        with step_md.open("a", encoding="utf-8") as f:
-            f.write(f"- [ ] Step {step.id}: {step.title} — {step.description}\n")
-        await session.voice.speak(
-            f"ステップ{step.id}、{step.title}。{step.description}"
-        )
-    await session.voice.speak(
-        "このステップで良いですか？"
+    await _write_step_md(
+        step_md, session.project_name, plan_steps,
+        session.coder, session.voice,
     )
 
     return {"status": "plan_set", "step_count": len(plan_steps)}
@@ -768,53 +835,27 @@ async def load_project(
             plan_steps = extract_plan_steps(spec)
             existing.set_plan(plan_steps)
 
-            # Recreate step.md and narrate steps
             step_md = root / "step.md"
-            step_md.write_text(
-                f"# {existing.project_name} 実装ステップ\n\n",
-                encoding="utf-8",
-            )
             if not silent:
                 await voice.speak(
                     f"セッションをリセットしました。プロジェクト「{existing.project_name}」を最初から始めます。"
                     f"全部で{len(plan_steps)}ステップあります。"
                 )
-            if not silent:
-                await coder._open_in_ide(step_md)
-            for step in plan_steps:
-                line_num = step_md.read_text(encoding="utf-8").count("\n") + 1
-                with step_md.open("a", encoding="utf-8") as f:
-                    f.write(f"- [ ] Step {step.id}: {step.title} — {step.description}\n")
-                if not silent:
-                    await coder._open_in_ide(step_md, line=line_num)
-                    await voice.speak(
-                        f"ステップ{step.id}、{step.title}。{step.description}"
-                    )
-            if not silent:
-                await voice.speak("このステップで良いですか？")
+            await _write_step_md(
+                step_md, existing.project_name, plan_steps,
+                coder, voice, silent=silent,
+            )
         else:
             if not silent:
                 await voice.speak(
                     f"Ducerセッションを再開します。プロジェクト「{existing.project_name}」。"
                 )
-                # Recreate step.md and narrate steps
-                plan_steps = existing.plan_steps
                 step_md = root / "step.md"
-                step_md.write_text(
-                    f"# {existing.project_name} 実装ステップ\n\n",
-                    encoding="utf-8",
+                await _write_step_md(
+                    step_md, existing.project_name, existing.plan_steps,
+                    coder, voice,
+                    completed_steps=existing.completed_steps,
                 )
-                await coder._open_in_ide(step_md)
-                for step in plan_steps:
-                    mark = "x" if step.id in existing.completed_steps else " "
-                    line_num = step_md.read_text(encoding="utf-8").count("\n") + 1
-                    with step_md.open("a", encoding="utf-8") as f:
-                        f.write(f"- [{mark}] Step {step.id}: {step.title} — {step.description}\n")
-                    await coder._open_in_ide(step_md, line=line_num)
-                    await voice.speak(
-                        f"ステップ{step.id}、{step.title}。{step.description}"
-                    )
-                await voice.speak("このステップで良いですか？")
         return {"status": "resumed", **existing.to_plan_dict()}
 
     _session = Session(
@@ -851,30 +892,15 @@ async def load_project(
     plan_steps = extract_plan_steps(spec)
     _session.set_plan(plan_steps)
 
-    # Write step.md header and narrate steps
-    step_md.write_text(
-        f"# {project['name']} 実装ステップ\n\n",
-        encoding="utf-8",
-    )
-
     if not silent:
         await voice.speak(
             f"プロジェクト「{project['name']}」のスペックを読み込みました。"
             f"全部で{len(plan_steps)}ステップあります。"
         )
-
-    if not silent:
-        await coder._open_in_ide(step_md)
-    for step in plan_steps:
-        with step_md.open("a", encoding="utf-8") as f:
-            f.write(f"- [ ] Step {step.id}: {step.title} — {step.description}\n")
-        if not silent:
-            await voice.speak(
-                f"ステップ{step.id}、{step.title}。{step.description}"
-            )
-
-    if not silent:
-        await voice.speak("このステップで良いですか？")
+    await _write_step_md(
+        step_md, project["name"], plan_steps,
+        coder, voice, silent=silent,
+    )
 
     log.info(
         "Spec loaded: project=%s, steps=%d, spec=%s",
