@@ -4,9 +4,56 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
 
 log = logging.getLogger(__name__)
+
+
+def _decompose_identifiers(text: str) -> str:
+    """Decompose camelCase/PascalCase/acronym identifiers for TTS.
+
+    Examples:
+        MTLClearColor -> M T L Clear Color
+        MTKView       -> M T K View
+        clearColor    -> clear Color
+        GridRenderer  -> Grid Renderer
+        NSObject      -> N S Object
+    """
+    def _split_identifier(m: re.Match) -> str:
+        word = m.group(0)
+        # Split acronym runs followed by a capitalised word,
+        # e.g. "MTKView" -> "MTK" + "View", then spell acronym.
+        parts: list[str] = []
+        for segment in re.findall(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]+$|[A-Z][a-z]*|[a-z]+", word):
+            if segment.isupper() and len(segment) > 1:
+                # Spell out acronym letter by letter with brief pauses
+                parts.append(" [[slnc 20]] ".join(segment))
+            else:
+                parts.append(segment)
+        return " ".join(parts)
+
+    # Match words that look like identifiers: contain at least one
+    # uppercase-lowercase transition or consecutive uppercase letters.
+    # Use (?<![A-Za-z]) / (?![A-Za-z]) instead of \b for Japanese context.
+    result = re.sub(
+        r"(?<![A-Za-z])[a-z]*[A-Z][A-Za-z]*(?![A-Za-z])",
+        _split_identifier,
+        text,
+    )
+    # Ensure spaces between CJK characters and Latin text
+    result = re.sub(r"(?<=[^\s\x00-\x7F])(?=[A-Za-z])", " ", result)
+    result = re.sub(r"(?<=[A-Za-z])(?=[^\s\x00-\x7F])", " ", result)
+    return result
+
+
+def _insert_pauses(text: str) -> str:
+    """Insert TTS pauses after punctuation and em dashes."""
+    # em dash → pause
+    text = text.replace("—", " [[slnc 300]] ")
+    # Japanese punctuation → character + pause
+    text = re.sub(r"([、。])", r"\1 [[slnc 300]] ", text)
+    return text
 
 # macOS Japanese voice (Kyoko is bundled by default).
 # Falls back to system default if not available.
@@ -51,6 +98,8 @@ class VoiceManager:
         if not text.strip():
             return
 
+        text = _decompose_identifiers(text)
+        text = _insert_pauses(text)
         log.info("[voice] %s", text)
 
         if not self.enabled:

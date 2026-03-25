@@ -795,6 +795,22 @@ async def load_project(
                 await voice.speak(
                     f"Ducerセッションを再開します。プロジェクト「{existing.project_name}」。"
                 )
+                # Recreate step.md and narrate steps
+                plan_steps = existing.plan_steps
+                step_md = root / "step.md"
+                step_md.write_text(
+                    f"# {existing.project_name} 実装ステップ\n\n",
+                    encoding="utf-8",
+                )
+                await coder._open_in_ide(step_md)
+                for step in plan_steps:
+                    mark = "x" if step.id in existing.completed_steps else " "
+                    with step_md.open("a", encoding="utf-8") as f:
+                        f.write(f"- [{mark}] Step {step.id}: {step.title} — {step.description}\n")
+                    await voice.speak(
+                        f"ステップ{step.id}、{step.title}。{step.description}"
+                    )
+                await voice.speak("このステップで良いですか？")
         return {"status": "resumed", **existing.to_plan_dict()}
 
     _session = Session(
