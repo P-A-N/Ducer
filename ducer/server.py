@@ -160,7 +160,8 @@ def _generate_xcode_project(base_dir: Path, proj_name: str, project: dict) -> No
         f"    sources:\n"
         f"      - {proj_name}\n"
         f"    settings:\n"
-        f"      PRODUCT_BUNDLE_IDENTIFIER: com.example.{proj_name}\n",
+        f"      PRODUCT_BUNDLE_IDENTIFIER: com.example.{proj_name}\n"
+        f"      GENERATE_INFOPLIST_FILE: YES\n",
         encoding="utf-8",
     )
 
@@ -711,7 +712,7 @@ async def load_project(
 
     base_dir.mkdir(parents=True, exist_ok=True)
 
-    # 2a. Auto-generate Xcode project if needed
+    # 2a. Auto-generate Xcode project if needed, and open it
     if config["ide"] == "Xcode":
         proj_name = project["name"].replace(" ", "").lower()
         proj_dir = base_dir / proj_name
@@ -719,6 +720,10 @@ async def load_project(
         root = proj_dir / proj_name  # source directory
         if not xcodeproj.exists():
             _generate_xcode_project(base_dir, proj_name, project)
+        else:
+            # Ensure Xcode project is open even if already generated
+            subprocess.run(["open", str(xcodeproj)], check=True)
+            log.info("Opened existing Xcode project: %s", xcodeproj)
     else:
         root = base_dir
 
