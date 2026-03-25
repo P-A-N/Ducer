@@ -594,13 +594,6 @@ async def write_step(
         result_files = await session.coder.write_blocks(blocks, silent=silent)
 
     session.record_written_files(step_id, result_files)
-
-    if not silent and not step.buildable:
-        await session.voice.speak(
-            "なお、このステップの時点では、まだ後のステップで作成するファイルを参照しているため、"
-            "ビルドエラーが発生しますが、これは想定通りです。"
-        )
-
     session.mark_step_completed(step_id)
     _update_step_md(session, step_id)
     return {
