@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 _PLAN_STEP_FIELDS = {
     "id", "title", "description", "rationale", "owner",
     "files", "completion_criteria", "message", "buildable",
+    "purpose",
 }
 
 

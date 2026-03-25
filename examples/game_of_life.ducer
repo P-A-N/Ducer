@@ -213,61 +213,34 @@ steps:
         prevention: "正確なシグネチャ func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) を使う"
         affects: Coordinator class の MTKViewDelegate conformance
 
-  # --- Step 3: Metalシェーダー (コードなし = Claude生成) ---
+  # --- Step 3: Metalシェーダー ---
   - id: 3
     title: GridShaders.metal — グリッド線描画ロジックを定義
-    description: >
-      頂点シェーダーで6頂点のフルスクリーン矩形を定義し、
-      フラグメントシェーダーにグリッド線描画ロジックを準備する。接続はStep 5で行う。
+    description: 頂点シェーダーで6頂点のフルスクリーン矩形を定義し、フラグメントシェーダーにグリッド線描画ロジックを準備する。接続はStep 5で行う。
     rationale: Metalシェーダーファイルの追加はSwiftビルドに影響しない。GPUプログラミングの基礎を確立する。
     purpose: scaffold
     owner: ai
     mode: create
     files: [Shaders/GridShaders.metal]
     buildable: true
-    completion_criteria: ビルドが通る。画面はまだ変わらない（シェーダーが接続されていないため）。
-    narration:
-      - Metal標準ライブラリをインクルードします。これがGPUプログラミングの基盤です。
-      - VertexOut構造体は頂点シェーダーからフラグメントシェーダーへデータを受け渡します。positionはクリップ空間座標、uvはグリッド座標です。
-      - GridUniforms構造体でCPUからGPUへパラメータを渡します。gridSizeがグリッドのマス数、viewportSizeが画面サイズ、lineWidthが線の太さです。
-      - 頂点シェーダーは6頂点で2つの三角形を生成し、フルスクリーンの矩形を作ります。UV座標をgridSize倍にスケールすることで、繰り返しパターンの準備をします。
-      - フラグメントシェーダーではfractでセル内の相対位置を計算し、端に近ければ線色、それ以外は背景色を返します。
-    comments:
-      - "Metal標準ライブラリ: 数学関数、GPU型を提供"
-      - |-
-        VertexOut: 頂点シェーダー→フラグメントシェーダーへの受け渡しデータ
-        [[position]]: GPUがラスタライズに使うクリップ空間座標
-        uv: グリッド座標（gridSize倍にスケールして繰り返しパターンを生成）
-      - |-
-        GridUniforms: CPUからGPUへ渡すパラメータ群
-        buffer(0)でSwift側のsetVertexBytes/setFragmentBytesと対応
-      - |-
-        頂点シェーダー: 6頂点で2三角形→フルスクリーン矩形
-        vertexIDはGPUが自動付与、0-5で各頂点を識別
-        uvをgridSize倍にスケール→fract()でセル内座標に変換可能に
-      - |-
-        フラグメントシェーダー: 各ピクセルの色を決定
-        fract(uv)でセル内の0-1相対位置を取得
-        端からlineWidth以内なら線色、それ以外は背景色
+    completion_criteria: ビルドが通る。画面はまだ変わらない（シェーダー未接続）。
     gotchas:
       - problem: 配列インデックスの範囲外アクセス
         cause: 6頂点の配列にインデックス6でアクセスしようとするバグ。0始まりなので有効範囲は0-5。
         prevention: positions[6]とuvs[6]の配列サイズを確認し、vertexIDが0-5の範囲であることを前提にコードを書く。
         affects: gridVertexShader内のpositions/uvs配列アクセス
 
-  # --- Step 4: Metalパイプライン (コードなし) ---
+  # --- Step 4: Metalパイプライン ---
   - id: 4
     title: GridRenderer.swift — Metalパイプラインを準備
-    description: >
-      MTLDeviceからパイプラインステートを構築し、Uniformsを両シェーダーに渡す
-      Rendererクラスを定義する。描画メソッドを実装するが、接続はStep 5で行う。
+    description: MTLDeviceからパイプラインステートを構築し、Uniformsを両シェーダーに渡すRendererクラスを定義する。接続はStep 5で行う。
     rationale: シェーダーとMTKViewを繋ぐ橋渡し役。このステップ単体ではまだ画面に変化なし。
     purpose: scaffold
     owner: ai
     mode: create
     files: [Renderer/GridRenderer.swift]
     buildable: true
-    completion_criteria: ビルドが通る。画面はまだ変わらない。
+    completion_criteria: ビルドが通る。画面はまだ変わらない（Renderer未接続）。
     gotchas:
       - problem: "Metal uniform buffer size mismatch: CPU側とGPU側のstruct sizeが異なる"
         cause: >
@@ -278,12 +251,10 @@ steps:
           Swift側のGridUniforms structではSIMD2<Float>を使ってMetal float2と一致させる。
         affects: GridRendererのdraw()メソッド内のsetVertexBytes/setFragmentBytes呼び出し
 
-  # --- Step 5: Renderer統合 (editモード) ---
+  # --- Step 5: Renderer接続 → グリッド線表示 ---
   - id: 5
-    title: MetalGridView.swift更新 — RendererをCoordinatorに統合
-    description: >
-      CoordinatorにGridRendererプロパティを追加し、drawメソッドからGridRenderer.drawを呼び出す。
-      makeUIView内でdevice取得後にRendererを初期化。
+    title: MetalGridView.swift更新 — Rendererを接続しグリッド線を表示
+    description: CoordinatorにGridRendererプロパティを追加し、drawメソッドからGridRenderer.drawを呼び出す。
     rationale: シェーダー描画パイプラインが接続され、画面にグリッド線が表示される最初のビジュアルマイルストーン。
     purpose: scaffold
     owner: ai
@@ -292,75 +263,54 @@ steps:
     buildable: true
     completion_criteria: ビルドが通り、グリッド線が表示される。
 
-  # --- Step 6: シェーダー更新（セル色分け） ---
+  # --- Step 6: ゲームロジック ---
   - id: 6
-    title: GridShaders.metal更新 — セル色分けロジックを追加
-    description: >
-      フラグメントシェーダーにbuffer(1)でセル状態配列を受け取るロジックを追加する。
-      生存セルは緑、死亡セルは暗い色で表示する準備。バッファ接続はStep 7で行う。
-    rationale: ゲームロジックより先にGPU側の色分け準備を整える。シェーダー単体でビルド可能。
-    purpose: scaffold
-    owner: ai
-    mode: edit
-    files: [Shaders/GridShaders.metal]
-    buildable: true
-    completion_criteria: ビルドが通る。画面はまだ変わらない（バッファ接続は次ステップ）。
-
-  # --- Step 7: ランダムバッファ表示 ---
-  - id: 7
-    title: GridRenderer.swift更新 — ランダムバッファで色分け表示
-    description: >
-      ランダムなFloat配列をMTLBufferに書き込み、シェーダーのbuffer(1)にバインドする。
-      画面全体を埋めるようにグリッドサイズを動的に計算し、ランダムなセルが色分け表示される。
-    rationale: Gridクラスなしでもランダムデータで色分け表示を確認できる。GPU描画パイプラインの検証。
-    purpose: scaffold
-    owner: ai
-    mode: edit
-    files: [Renderer/GridRenderer.swift]
-    buildable: true
-    completion_criteria: ビルドが通り、ランダム配置のセルが色分け表示される。
-    gotchas:
-      - problem: グリッドサイズ固定だと画面の一部しかセルが表示されない
-        cause: >
-          アスペクト比補正でセルを正方形にすると、固定gridSize(例:32x32)では
-          画面全体をカバーできず、データのない領域が生じる。
-          タップ操作でも反応しないエリアができてUXが悪い。
-        prevention: >
-          viewportSizeとcellSizeからグリッドサイズを動的に計算する。
-          updateViewportSizeでceil(viewportSize / cellSize)で必要なセル数を算出し、
-          バッファをそのサイズで再生成する。gridSizeは固定値ではなく動的に計算した値を使う。
-        affects: GridRenderer.updateViewportSize、draw内のuniforms.gridSize
-
-  # --- Step 8: ゲームロジック ---
-  - id: 8
-    title: Grid.swift — セルデータとゲームロジック
-    description: >
-      Gridクラスで二次元Bool配列を管理。ConwayのルールによるnextGeneration()、
-      ランダム初期化、セルトグル機能を実装。
+    title: Grid.swift — Conwayゲームロジックを定義
+    description: Gridクラスで二次元Bool配列を管理。ConwayのルールによるnextGeneration()、ランダム初期化、セルトグル機能を実装する。
     rationale: Game of Lifeの心臓部。描画とは独立したデータモデルなので単体でビルド可能。
     purpose: core
     owner: ai
     mode: create
     files: [Models/Grid.swift]
     buildable: true
-    completion_criteria: ビルドが通る。画面はまだ変わらない。
+    completion_criteria: ビルドが通る。画面はまだ変わらない（Grid未接続）。
 
-  # --- Step 9: Grid接続 + 自動実行 ---
-  - id: 9
-    title: GridRenderer.swift更新 — Grid接続と自動シミュレーション
-    description: >
-      ランダムFloat配列をGridクラスに置き換え、Timerで定期的にnextGeneration()を呼び出して
-      セルを自動進化させる。ゲームロジックの動作を即座に視覚確認できる。
-    rationale: ゲームロジック実装直後に動作確認。セルが自動的に進化する様子が見える。
+  # --- Step 7: シェーダー更新（セル色分け） ---
+  - id: 7
+    title: GridShaders.metal更新 — セル色分けロジックを追加
+    description: フラグメントシェーダーにbuffer(1)でセル状態配列を受け取るロジックを追加する。生存セルは緑、死亡セルは暗い色で表示する準備。
+    rationale: GPU側の色分け準備を整える。シェーダー単体でビルド可能。バッファ接続はStep 8で行う。
+    purpose: core
+    owner: ai
+    mode: edit
+    files: [Shaders/GridShaders.metal]
+    buildable: true
+    completion_criteria: ビルドが通る。画面はまだ変わらない（バッファ未接続）。
+
+  # --- Step 8: Grid接続＋色分け＋自動シミュレーション ---
+  - id: 8
+    title: GridRenderer.swift更新 — Grid接続＋セル色分け＋自動シミュレーション
+    description: GridクラスをRendererに統合し、セル状態をMTLBufferでシェーダーに転送。Timerで定期的にnextGeneration()を呼びセルを自動進化させる。
+    rationale: コア実装直後に動作確認。セルが自動的に進化する様子が即座に見える。Core-First Verification。
     purpose: verify
     owner: ai
     mode: edit
     files: [Renderer/GridRenderer.swift]
     buildable: true
-    completion_criteria: ビルドが通り、セルが自動的に進化する様子が表示される。
+    completion_criteria: ビルドが通り、セルが色分けされ自動的に進化する様子が表示される。
+    gotchas:
+      - problem: グリッドサイズ固定だと画面の一部しかセルが表示されない
+        cause: >
+          アスペクト比補正でセルを正方形にすると、固定gridSize(例:32x32)では
+          画面全体をカバーできず、データのない領域が生じる。
+        prevention: >
+          viewportSizeとcellSizeからグリッドサイズを動的に計算する。
+          updateViewportSizeでceil(viewportSize / cellSize)で必要なセル数を算出し、
+          バッファをそのサイズで再生成する。
+        affects: GridRenderer.updateViewportSize、draw内のuniforms.gridSize
 
-  # --- Step 10: タップ操作 ---
-  - id: 10
+  # --- Step 9: タップ操作 ---
+  - id: 9
     title: MetalGridView.swift更新 — タップでセル切り替え
     description: UITapGestureRecognizerを追加し、タップ座標からグリッド座標に変換してセルのON/OFFを切り替える。
     rationale: インタラクティブ性の導入。ユーザーが盤面を編集できる。
@@ -371,14 +321,26 @@ steps:
     buildable: true
     completion_criteria: ビルドが通り、タップでセルが反転する。
 
-  # --- Step 11: コントロールUI ---
-  - id: 11
+  # --- Step 10: コントロールUI ---
+  - id: 10
     title: SimulationControlView.swift — 再生・停止・リセットUI
-    description: 再生/停止ボタン、速度スライダー、リセットボタンをSwiftUIで実装。GameOfLifeApp.swiftのレイアウトも更新。
-    rationale: 既に自動実行されているシミュレーションに停止・速度調整・リセット機能を追加して完成。
+    description: 再生/停止ボタン、速度スライダー、リセットボタンをSwiftUIで実装する。
+    rationale: シミュレーションに停止・速度調整・リセット機能を追加。
     purpose: extend
     owner: ai
     mode: create
-    files: [SimulationControlView.swift, GameOfLifeApp.swift]
+    files: [SimulationControlView.swift]
     buildable: true
     completion_criteria: ビルドが通り、再生/停止/リセットが動作する。
+
+  # --- Step 11: レイアウト統合 ---
+  - id: 11
+    title: GameOfLifeApp.swift更新 — レイアウト統合
+    description: MetalGridViewとSimulationControlViewをVStackで統合し、最終レイアウトを完成させる。
+    rationale: 全コンポーネントを統合して完成。
+    purpose: extend
+    owner: ai
+    mode: edit
+    files: [GameOfLifeApp.swift]
+    buildable: true
+    completion_criteria: ビルドが通り、グリッド表示とコントロールUIが統合されている。
