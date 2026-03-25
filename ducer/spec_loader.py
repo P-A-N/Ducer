@@ -78,6 +78,15 @@ def load_spec(spec_path: str) -> dict:
         if "owner" not in step:
             raise ValueError(f"Step {step.get('id', i)} missing required field: owner")
 
+    # Validate one step = one file
+    for step in steps:
+        files = step.get("files", [])
+        if len(files) > 1:
+            log.warning(
+                "Step %s: multiple files (%s). One step = one file principle violated.",
+                step.get("id", "?"), ", ".join(files),
+            )
+
     # Validate narration/comments count vs code block count
     for step in steps:
         code = step.get("code")
